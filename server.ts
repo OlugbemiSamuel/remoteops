@@ -1,0 +1,976 @@
+import 'dotenv/config';
+import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createServer as createViteServer } from 'vite';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import nodemailer from 'nodemailer';
+import {
+  classifyRegionCategory,
+  detectRoleTrack,
+  detectSeniority,
+  detectVisaSponsorship,
+  isLagosFriendlyLocation,
+  parseRecruiterEmail,
+  parseWeWorkRemotelyRss,
+} from './src/lib/atsEngine';
+import { CURATED_REMOTE_FALLBACK_JOBS, INITIAL_WORKSPACE_STATE } from './src/lib/seedData';
+import type {
+  ApplicationStatus,
+  NotificationEvent,
+  RemoteJob,
+  TrackedApplication,
+  WorkspaceState,
+} from './src/types';
+
+const PORT = Number(process.env.PORT || 3000);
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DB_FILE = path.join(DATA_DIR, 'workspace.json');
+
+function ensureDbFile(): WorkspaceState {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  if (!fs.existsSync(DB_FILE)) {
+    fs.writeFileSync(DB_FILE, JSON.stringify(INITIAL_WORKSPACE_STATE, null, 2), 'utf-8');
+    return structuredClone(INITIAL_WORKSPACE_STATE);
+  }
+  try {
+    const raw = fs.readFileSync(DB_FILE, 'utf-8');
+    return JSON.parse(raw) as WorkspaceState;
+  } catch {
+    fs.writeFileSync(DB_FILE, JSON.stringify(INITIAL_WORKSPACE_STATE, null, 2), 'utf-8');
+    return structuredClone(INITIAL_WORKSPACE_STATE);
+  }
+}
+
+function saveDbFile(state: WorkspaceState): void {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  fs.writeFileSync(DB_FILE, JSON.stringify(state, null, 2), 'utf-8');
+}
+
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    return null;
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+function stripHtml(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function detectAtsFromUrl(url: string): RemoteJob['atsType'] {
+  const lower = url.toLowerCase();
+  if (lower.includes('greenhouse.io')) return 'Greenhouse';
+  if (lower.includes('lever.co')) return 'Lever';
+  if (lower.includes('ashbyhq.com')) return 'Ashby';
+  if (lower.includes('workday')) return 'Workday';
+  if (lower.includes('mercor') || lower.includes('alignerr')) return 'AI Platform';
+  return 'Direct';
+}
+
+interface JobsCache {
+  fetchedAt: number;
+  jobs: RemoteJob[];
+  sourcesOk: string[];
+  sourcesFailed: string[];
+}
+
+let jobsCache: JobsCache | null = null;
+const CACHE_TTL_MS = 15 * 60 * 1000;
+
+async function fetchJsonWithTimeout(url: string, headers: Record<string, string> = {}): Promise<unknown> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7500);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'RemoteOps-JobAssistant/1.0',
+        Accept: 'application/json',
+        ...headers,
+      },
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchTextWithTimeout(url: string): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7500);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'RemoteOps-JobAssistant/1.0',
+        Accept: 'application/rss+xml, application/xml, text/xml',
+      },
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    return await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function isSoftwareEngineeringRole(title: string, category = ''): boolean {
+  const text = `${title} ${category}`.toLowerCase();
+  if (
+    /(patient care|copywriter|inside sales|sales contractor|customer service|content reviewer|service desk|project coordinator|recruiter|account executive|bookkeeping)/i.test(
+      text
+    )
+  ) {
+    return false;
+  }
+  if (
+    /\b(senior|sr\.|staff|principal|lead|director|head of|vp|architect)\b/i.test(title) &&
+    !/\b(junior|entry[\s-]level|associate|early career)\b/i.test(title)
+  ) {
+    return false;
+  }
+  return /(software|frontend|front-end|backend|back-end|full[\s-]?stack|developer|engineer|programmer|react|node\.js|typescript|python|web dev|ai eval|code eval|devops)/i.test(
+    text
+  );
+}
+
+async function discoverLiveJobs(forceRefresh = false, linkedinRssUrl = ''): Promise<JobsCache> {
+  if (!forceRefresh && jobsCache && Date.now() - jobsCache.fetchedAt < CACHE_TTL_MS) {
+    return jobsCache;
+  }
+
+  const aggregated: RemoteJob[] = [];
+  const sourcesOk: string[] = [];
+  const sourcesFailed: string[] = [];
+
+  const tasks: Array<Promise<unknown>> = [
+    // 1. Remotive (Global / US / UK / EMEA)
+    fetchJsonWithTimeout('https://remotive.com/api/remote-jobs?category=software-dev&limit=40')
+      .then((data: any) => {
+        const list = Array.isArray(data?.jobs) ? data.jobs : [];
+        for (const item of list) {
+          const title = String(item.title || 'Software Engineer');
+          if (!isSoftwareEngineeringRole(title, String(item.category || ''))) continue;
+          const desc = stripHtml(String(item.description || ''));
+          const loc = String(item.candidate_required_location || 'Worldwide');
+          const seniorityRaw = detectSeniority(`${title} ${desc}`);
+          const visaSponsorship = detectVisaSponsorship(loc, desc);
+          aggregated.push({
+            id: `remotive-${item.id}`,
+            title,
+            company: String(item.company_name || 'Unknown'),
+            source: 'Remotive',
+            atsType: detectAtsFromUrl(String(item.url || '')),
+            url: String(item.url || 'https://remotive.com'),
+            location: loc,
+            lagosFriendly: isLagosFriendlyLocation(loc, desc),
+            visaSponsorship,
+            regionCategory: classifyRegionCategory(loc, visaSponsorship),
+            track: detectRoleTrack(`${title} ${(item.tags || []).join(' ')}`),
+            seniority: seniorityRaw === 'Junior' ? 'Junior' : 'Mid-Level',
+            salary: String(item.salary || 'Not disclosed'),
+            postedAt: String(item.publication_date || '').slice(0, 10) || 'Recent',
+            tags: Array.isArray(item.tags) ? item.tags.slice(0, 5).map(String) : [],
+            description: desc.slice(0, 900),
+          });
+        }
+        sourcesOk.push('Remotive');
+      })
+      .catch(() => sourcesFailed.push('Remotive')),
+
+    // 2. Arbeitnow (Germany & Europe + explicit visa_sponsorship)
+    fetchJsonWithTimeout('https://www.arbeitnow.com/api/job-board-api')
+      .then((data: any) => {
+        const list = Array.isArray(data?.data) ? data.data.slice(0, 50) : [];
+        for (const item of list) {
+          const desc = stripHtml(String(item.description || ''));
+          const title = String(item.title || 'Software Engineer');
+          if (!isSoftwareEngineeringRole(title)) continue;
+          const loc = item.remote
+            ? `Remote (${item.location || 'Germany / Europe'})`
+            : `${String(item.location || 'Germany / Europe')}`;
+          const seniorityRaw = detectSeniority(`${title} ${desc}`);
+          const visaSponsorship = detectVisaSponsorship(loc, desc, Boolean(item.visa_sponsorship));
+          aggregated.push({
+            id: `arbeitnow-${item.slug}`,
+            title,
+            company: String(item.company_name || 'Unknown'),
+            source: 'Arbeitnow',
+            atsType: detectAtsFromUrl(String(item.url || '')),
+            url: String(item.url || 'https://www.arbeitnow.com'),
+            location: loc,
+            lagosFriendly: visaSponsorship || (Boolean(item.remote) && isLagosFriendlyLocation(loc, desc)),
+            visaSponsorship,
+            regionCategory: classifyRegionCategory(loc, visaSponsorship),
+            track: detectRoleTrack(`${title} ${(item.tags || []).join(' ')}`),
+            seniority: seniorityRaw === 'Junior' ? 'Junior' : 'Mid-Level',
+            salary: visaSponsorship ? 'Competitive / EU Visa' : 'Competitive / EMEA',
+            postedAt: item.created_at
+              ? new Date(item.created_at * 1000).toISOString().slice(0, 10)
+              : 'Recent',
+            tags: Array.isArray(item.tags) ? item.tags.slice(0, 5).map(String) : [],
+            description: desc.slice(0, 900),
+          });
+        }
+        sourcesOk.push('Arbeitnow');
+      })
+      .catch(() => sourcesFailed.push('Arbeitnow')),
+
+    // 3. Himalayas (Global + salary bands)
+    fetchJsonWithTimeout('https://himalayas.app/jobs/api?limit=35')
+      .then((data: any) => {
+        const list = Array.isArray(data?.jobs) ? data.jobs : [];
+        for (const item of list) {
+          const title = String(item.title || 'Software Engineer');
+          if (!isSoftwareEngineeringRole(title, (item.categories || []).join(' '))) continue;
+          const desc = stripHtml(String(item.description || item.excerpt || ''));
+          const locs =
+            Array.isArray(item.locationRestrictions) && item.locationRestrictions.length > 0
+              ? item.locationRestrictions.join(', ')
+              : 'Worldwide';
+          const seniorityRaw = detectSeniority(`${title} ${desc}`);
+          const visaSponsorship = detectVisaSponsorship(locs, desc);
+          const salary =
+            item.minSalary && item.maxSalary
+              ? `${item.currency || '$'}${item.minSalary.toLocaleString()}–${item.maxSalary.toLocaleString()}`
+              : 'Not disclosed';
+          aggregated.push({
+            id: `himalayas-${item.guid || item.slug || Math.random().toString(36).slice(2, 8)}`,
+            title,
+            company: String(item.companyName || 'Unknown'),
+            source: 'Himalayas',
+            atsType: detectAtsFromUrl(String(item.applicationLink || item.guid || '')),
+            url: String(item.applicationLink || item.guid || 'https://himalayas.app/jobs'),
+            location: locs,
+            lagosFriendly: isLagosFriendlyLocation(locs, desc),
+            visaSponsorship,
+            regionCategory: classifyRegionCategory(locs, visaSponsorship),
+            track: detectRoleTrack(`${title} ${(item.categories || []).join(' ')}`),
+            seniority: seniorityRaw === 'Junior' ? 'Junior' : 'Mid-Level',
+            salary,
+            postedAt: item.pubDate
+              ? new Date(item.pubDate * 1000).toISOString().slice(0, 10)
+              : 'Recent',
+            tags: Array.isArray(item.categories) ? item.categories.slice(0, 5).map(String) : [],
+            description: desc.slice(0, 900),
+          });
+        }
+        sourcesOk.push('Himalayas');
+      })
+      .catch(() => sourcesFailed.push('Himalayas')),
+
+    // 4. Jobicy (Global / UK / US / EU)
+    fetchJsonWithTimeout('https://jobicy.com/api/v2/remote-jobs?count=25&tag=dev')
+      .then((data: any) => {
+        const list = Array.isArray(data?.jobs) ? data.jobs : [];
+        for (const item of list) {
+          const title = String(item.jobTitle || 'Software Developer');
+          if (!isSoftwareEngineeringRole(title)) continue;
+          const desc = stripHtml(String(item.jobExcerpt || item.jobDescription || ''));
+          const loc = String(item.jobGeo || 'Anywhere');
+          const seniorityRaw = detectSeniority(`${title} ${item.jobLevel || ''} ${desc}`);
+          const visaSponsorship = detectVisaSponsorship(loc, desc);
+          const salary =
+            item.annualSalaryMin && item.annualSalaryMax
+              ? `${item.salaryCurrency || '$'}${item.annualSalaryMin}–${item.annualSalaryMax}`
+              : 'Not disclosed';
+          aggregated.push({
+            id: `jobicy-${item.id}`,
+            title,
+            company: String(item.companyName || 'Unknown'),
+            source: 'Jobicy',
+            atsType: detectAtsFromUrl(String(item.url || '')),
+            url: String(item.url || 'https://jobicy.com'),
+            location: loc,
+            lagosFriendly: isLagosFriendlyLocation(loc, desc),
+            visaSponsorship,
+            regionCategory: classifyRegionCategory(loc, visaSponsorship),
+            track: detectRoleTrack(`${title} ${desc}`),
+            seniority: seniorityRaw === 'Junior' ? 'Junior' : 'Mid-Level',
+            salary,
+            postedAt: String(item.pubDate || '').slice(0, 10) || 'Recent',
+            tags: Array.isArray(item.jobIndustry) ? item.jobIndustry.slice(0, 4).map(String) : ['Remote'],
+            description: desc.slice(0, 900),
+          });
+        }
+        sourcesOk.push('Jobicy');
+      })
+      .catch(() => sourcesFailed.push('Jobicy')),
+
+    // 5. RemoteOK
+    fetchJsonWithTimeout('https://remoteok.io/api')
+      .then((data: any) => {
+        const list = Array.isArray(data) ? data.slice(1, 35) : [];
+        for (const item of list) {
+          const title = String(item.position || '');
+          if (!title || !isSoftwareEngineeringRole(title, (item.tags || []).join(' '))) continue;
+          const desc = stripHtml(String(item.description || ''));
+          const loc = String(item.location || 'Worldwide');
+          const seniorityRaw = detectSeniority(`${title} ${desc}`);
+          const visaSponsorship = detectVisaSponsorship(loc, desc);
+          const salary =
+            item.salary_min && item.salary_max
+              ? `$${Number(item.salary_min).toLocaleString()}–$${Number(item.salary_max).toLocaleString()}`
+              : 'Not disclosed';
+          aggregated.push({
+            id: `remoteok-${item.id || item.slug}`,
+            title,
+            company: String(item.company || 'Unknown'),
+            source: 'RemoteOK',
+            atsType: detectAtsFromUrl(String(item.apply_url || item.url || '')),
+            url: String(item.apply_url || item.url || 'https://remoteok.com'),
+            location: loc,
+            lagosFriendly: isLagosFriendlyLocation(loc, desc),
+            visaSponsorship,
+            regionCategory: classifyRegionCategory(loc, visaSponsorship),
+            track: detectRoleTrack(`${title} ${(item.tags || []).join(' ')}`),
+            seniority: seniorityRaw === 'Junior' ? 'Junior' : 'Mid-Level',
+            salary,
+            postedAt: String(item.date || '').slice(0, 10) || 'Recent',
+            tags: Array.isArray(item.tags) ? item.tags.slice(0, 5).map(String) : [],
+            description: desc.slice(0, 900),
+          });
+        }
+        sourcesOk.push('RemoteOK');
+      })
+      .catch(() => sourcesFailed.push('RemoteOK')),
+
+    // 6. We Work Remotely RSS (Programming)
+    fetchTextWithTimeout('https://weworkremotely.com/categories/remote-programming-jobs.rss')
+      .then((xml) => {
+        const items = parseWeWorkRemotelyRss(xml);
+        for (let idx = 0; idx < items.length; idx++) {
+          const item = items[idx];
+          if (!isSoftwareEngineeringRole(item.title)) continue;
+          const seniorityRaw = detectSeniority(`${item.title} ${item.description}`);
+          const visaSponsorship = detectVisaSponsorship(item.location, item.description);
+          aggregated.push({
+            id: `wwr-${idx}-${item.company.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
+            title: item.title,
+            company: item.company,
+            source: 'WeWorkRemotely',
+            atsType: detectAtsFromUrl(item.url),
+            url: item.url,
+            location: item.location,
+            lagosFriendly: isLagosFriendlyLocation(item.location, item.description),
+            visaSponsorship,
+            regionCategory: classifyRegionCategory(item.location, visaSponsorship),
+            track: detectRoleTrack(`${item.title} ${item.description}`),
+            seniority: seniorityRaw === 'Junior' ? 'Junior' : 'Mid-Level',
+            salary: 'Not disclosed',
+            postedAt: item.postedAt,
+            tags: ['Remote Programming'],
+            description: item.description,
+          });
+        }
+        sourcesOk.push('WeWorkRemotely');
+      })
+      .catch(() => sourcesFailed.push('WeWorkRemotely')),
+  ];
+
+  if (linkedinRssUrl && /^https?:\/\//i.test(linkedinRssUrl)) {
+    tasks.push(
+      fetchTextWithTimeout(linkedinRssUrl)
+        .then((xml) => {
+          const items = parseWeWorkRemotelyRss(xml);
+          for (let idx = 0; idx < items.length; idx++) {
+            const item = items[idx];
+            const seniorityRaw = detectSeniority(`${item.title} ${item.description}`);
+            const visaSponsorship = detectVisaSponsorship(item.location, item.description);
+            aggregated.push({
+              id: `linkedin-rss-${idx}`,
+              title: item.title,
+              company: item.company,
+              source: 'Manual',
+              atsType: 'Direct',
+              url: item.url,
+              location: item.location || 'LinkedIn Search Alert',
+              lagosFriendly: true,
+              visaSponsorship,
+              regionCategory: classifyRegionCategory(item.location, visaSponsorship),
+              track: detectRoleTrack(`${item.title} ${item.description}`),
+              seniority: seniorityRaw === 'Junior' ? 'Junior' : 'Mid-Level',
+              salary: 'See LinkedIn listing',
+              postedAt: item.postedAt,
+              tags: ['LinkedIn RSS Alert'],
+              description: item.description,
+            });
+          }
+          sourcesOk.push('LinkedIn RSS');
+        })
+        .catch(() => sourcesFailed.push('LinkedIn RSS'))
+    );
+  }
+
+  await Promise.allSettled(tasks);
+
+  const aiPlatformEntries = CURATED_REMOTE_FALLBACK_JOBS.filter(
+    (j) => j.source === 'Mercor' || j.regionCategory === 'Nigeria & Africa'
+  );
+  const finalJobs =
+    aggregated.length > 0
+      ? [...aiPlatformEntries, ...aggregated]
+      : [...CURATED_REMOTE_FALLBACK_JOBS];
+
+  jobsCache = {
+    fetchedAt: Date.now(),
+    jobs: finalJobs,
+    sourcesOk,
+    sourcesFailed,
+  };
+  return jobsCache;
+}
+
+async function dispatchMultiChannelAlert(
+  state: WorkspaceState,
+  subject: string,
+  textBody: string
+): Promise<{ delivered: boolean; channel: NotificationEvent['channel']; message: string }> {
+  const deliveredVia: string[] = [];
+  const settings = state.notificationSettings;
+  let primaryChannel: NotificationEvent['channel'] = 'In-App';
+
+  // 1. Telegram Bot API (100% Free Official Instant Mobile Alerts)
+  if (process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID) {
+    try {
+      const tgRes = await fetch(
+        `https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: process.env.TELEGRAM_CHAT_ID,
+            text: `${subject}\n\n${textBody}`.slice(0, 3900),
+            disable_web_page_preview: true,
+          }),
+        }
+      );
+      if (tgRes.ok) {
+        deliveredVia.push('Telegram');
+        primaryChannel = 'Telegram';
+      }
+    } catch {
+      // continue to next channel
+    }
+  }
+
+  // 2. CallMeBot Personal WhatsApp (Optional Free Bridge)
+  if (process.env.CALLMEBOT_PHONE && process.env.CALLMEBOT_API_KEY) {
+    try {
+      const msg = `${subject}\n${textBody}`.slice(0, 800);
+      const waUrl = `https://api.callmebot.com/whatsapp.php?phone=${encodeURIComponent(
+        process.env.CALLMEBOT_PHONE
+      )}&text=${encodeURIComponent(msg)}&apikey=${encodeURIComponent(process.env.CALLMEBOT_API_KEY)}`;
+      const waRes = await fetch(waUrl);
+      if (waRes.ok) {
+        deliveredVia.push('WhatsApp (CallMeBot)');
+        if (primaryChannel === 'In-App') primaryChannel = 'WhatsApp (CallMeBot)';
+      }
+    } catch {
+      // continue
+    }
+  }
+
+  // 3. Free SMTP Email (e.g. Gmail App Password)
+  if (settings.emailAlertsEnabled && process.env.SMTP_PASS && settings.smtpUser && settings.recipientEmail) {
+    try {
+      const transporter = nodemailer.createTransport({
+        host: settings.smtpHost || 'smtp.gmail.com',
+        port: settings.smtpPort || 587,
+        secure: Number(settings.smtpPort) === 465,
+        auth: {
+          user: settings.smtpUser,
+          pass: process.env.SMTP_PASS,
+        },
+      });
+      await transporter.sendMail({
+        from: settings.smtpUser,
+        to: settings.recipientEmail,
+        subject,
+        text: textBody,
+      });
+      deliveredVia.push(`Email (${settings.recipientEmail})`);
+      if (primaryChannel === 'In-App') primaryChannel = 'Email (SMTP)';
+    } catch {
+      // continue
+    }
+  }
+
+  // 4. Optional Free Webhook (Make / n8n / Apps Script Web App)
+  if (settings.resendOrWebhookUrl && /^https?:\/\//i.test(settings.resendOrWebhookUrl)) {
+    try {
+      const res = await fetch(settings.resendOrWebhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          to: settings.recipientEmail,
+          subject,
+          text: textBody,
+          timestamp: new Date().toISOString(),
+        }),
+      });
+      if (res.ok) {
+        deliveredVia.push('Webhook');
+        if (primaryChannel === 'In-App') primaryChannel = 'Webhook';
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  if (deliveredVia.length > 0) {
+    return {
+      delivered: true,
+      channel: primaryChannel,
+      message: `Dispatched via ${deliveredVia.join(' + ')}`,
+    };
+  }
+
+  return {
+    delivered: false,
+    channel: 'In-App',
+    message:
+      'Logged in-app. Add free Telegram Bot / CallMeBot WhatsApp / Gmail SMTP in .env or GitHub Actions to push to your phone.',
+  };
+}
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: '2mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      aiConfigured: Boolean(getGeminiClient()),
+      telegramConfigured: Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID),
+      whatsappConfigured: Boolean(process.env.CALLMEBOT_PHONE && process.env.CALLMEBOT_API_KEY),
+      smtpConfigured: Boolean(process.env.SMTP_PASS),
+    });
+  });
+
+  app.get('/api/workspace', (_req, res) => {
+    const state = ensureDbFile();
+    res.json(state);
+  });
+
+  app.put('/api/workspace', (req, res) => {
+    const body = req.body as WorkspaceState;
+    if (!body || !body.profile || !Array.isArray(body.cvs) || !Array.isArray(body.applications)) {
+      res.status(400).json({ error: 'Invalid workspace payload.' });
+      return;
+    }
+    saveDbFile(body);
+    res.json({ ok: true, state: body });
+  });
+
+  app.get('/api/jobs/discover', async (req, res) => {
+    const forceRefresh = req.query.refresh === '1';
+    const state = ensureDbFile();
+    try {
+      const cache = await discoverLiveJobs(
+        forceRefresh,
+        state.notificationSettings.linkedinRssFeedUrl
+      );
+      res.json({
+        jobs: cache.jobs,
+        sourcesOk: cache.sourcesOk,
+        sourcesFailed: cache.sourcesFailed,
+        sourceMode: cache.sourcesOk.length > 0 ? 'live' : 'offline-cache',
+        fetchedAt: new Date(cache.fetchedAt).toISOString(),
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to query remote job feeds.' });
+    }
+  });
+
+  // Check & push instant alert for top Junior/Mid & Visa-Sponsorship matches
+  app.post('/api/jobs/notify-matches', async (_req, res) => {
+    const state = ensureDbFile();
+    try {
+      const cache = await discoverLiveJobs(
+        true,
+        state.notificationSettings.linkedinRssFeedUrl
+      );
+      const juniorOrVisa = cache.jobs
+        .filter((j) => j.lagosFriendly && (j.seniority === 'Junior' || j.visaSponsorship))
+        .slice(0, 5);
+
+      const summaryLines =
+        juniorOrVisa.length > 0
+          ? juniorOrVisa.map(
+              (j, i) =>
+                `${i + 1}. ${j.title} @ ${j.company} (${j.source}${j.visaSponsorship ? ' · Visa' : ''})\n${j.url}`
+            )
+          : ['No brand-new junior or visa-sponsorship listings matched in this cycle.'];
+
+      const dispatch = await dispatchMultiChannelAlert(
+        state,
+        `[RemoteOps Job Alert] ${juniorOrVisa.length} Matching Remote / Relocation Roles`,
+        summaryLines.join('\n\n')
+      );
+
+      state.notifications.unshift({
+        id: `notif-${Date.now()}`,
+        timestamp: new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC',
+        channel: dispatch.channel,
+        category: 'Job Alert',
+        title: `Scanned ${cache.jobs.length} live jobs — ${juniorOrVisa.length} Junior / Visa matches`,
+        detail: dispatch.message,
+        delivered: true,
+      });
+      saveDbFile(state);
+      res.json({ ok: true, matches: juniorOrVisa, dispatch, notifications: state.notifications });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed checking job alerts.' });
+    }
+  });
+
+  // Webhook called by local Playwright HITL script
+  app.post('/api/applications/webhook', async (req, res) => {
+    const { id, status, notes } = req.body as {
+      id?: string;
+      status?: ApplicationStatus;
+      notes?: string;
+    };
+    if (!id || !status) {
+      res.status(400).json({ error: 'Missing application id or status.' });
+      return;
+    }
+    const state = ensureDbFile();
+    const target = state.applications.find((a) => a.id === id);
+    if (!target) {
+      res.status(404).json({ error: 'Application not found.' });
+      return;
+    }
+
+    target.status = status;
+    target.lastUpdated = new Date().toISOString().slice(0, 10);
+    if (notes) {
+      target.notes = notes;
+    }
+
+    const notifTitle = `Automation Update: ${target.jobTitle} @ ${target.company} -> ${status}`;
+    const dispatch = await dispatchMultiChannelAlert(
+      state,
+      `[RemoteOps] ${notifTitle}`,
+      notes || notifTitle
+    );
+
+    state.notifications.unshift({
+      id: `notif-${Date.now()}`,
+      timestamp: new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC',
+      channel: dispatch.channel,
+      category: 'Automation',
+      title: notifTitle,
+      detail: dispatch.message,
+      delivered: true,
+    });
+
+    saveDbFile(state);
+    res.json({ ok: true, application: target, dispatch });
+  });
+
+  // Webhook called by Google Apps Script OR manual Inbox Email Parser
+  app.post('/api/emails/ingest', async (req, res) => {
+    const state = ensureDbFile();
+    const incomingSecret = req.headers['x-remoteops-secret'];
+    if (
+      incomingSecret &&
+      state.notificationSettings.appsScriptSecret &&
+      incomingSecret !== state.notificationSettings.appsScriptSecret
+    ) {
+      res.status(401).json({ error: 'Invalid Apps Script secret.' });
+      return;
+    }
+
+    const { subject = '', body = '', sender = '' } = req.body as {
+      subject?: string;
+      body?: string;
+      sender?: string;
+    };
+    if (!subject && !body) {
+      res.status(400).json({ error: 'Provide an email subject or body to analyze.' });
+      return;
+    }
+
+    const parsed = parseRecruiterEmail(subject, body, sender);
+
+    let updatedApp: TrackedApplication | undefined;
+    const companyLower = parsed.matchedCompany.toLowerCase();
+    const platformLower = parsed.matchedPlatform.toLowerCase();
+
+    updatedApp = state.applications.find(
+      (app) =>
+        (companyLower !== 'unknown company' && app.company.toLowerCase().includes(companyLower)) ||
+        (platformLower !== 'direct email' && app.company.toLowerCase().includes(platformLower)) ||
+        (platformLower !== 'direct email' && app.platform.toLowerCase() === platformLower)
+    );
+
+    if (updatedApp) {
+      updatedApp.status = parsed.detectedStatus;
+      updatedApp.lastUpdated = new Date().toISOString().slice(0, 10);
+      updatedApp.notes = `Email sync (${parsed.confidence}% confidence): ${subject.slice(0, 120)}`;
+    } else if (parsed.matchedCompany !== 'Unknown Company') {
+      updatedApp = {
+        id: `app-${Date.now()}`,
+        jobTitle: subject.slice(0, 60) || 'Inbound Role Update',
+        company: parsed.matchedCompany,
+        platform: parsed.matchedPlatform,
+        atsType: parsed.matchedPlatform,
+        track: 'Full-Stack',
+        status: parsed.detectedStatus,
+        cvVariantId: state.cvs[0]?.id ?? 'cv-fullstack',
+        cvVariantName: state.cvs[0]?.name ?? 'Junior Full-Stack CV',
+        atsScore: 80,
+        applyUrl: 'https://mail.google.com',
+        salary: 'TBD',
+        appliedAt: new Date().toISOString().slice(0, 10),
+        lastUpdated: new Date().toISOString().slice(0, 10),
+        notes: `Auto-created from email: ${subject.slice(0, 120)}`,
+        autoApplyReady: false,
+      };
+      state.applications.unshift(updatedApp);
+    }
+
+    const notifTitle = `${parsed.detectedStatus} Detected — ${parsed.matchedCompany} (${parsed.matchedPlatform})`;
+    const dispatch = await dispatchMultiChannelAlert(
+      state,
+      `[RemoteOps] ${notifTitle}`,
+      `${parsed.actionRequired}\n\nSubject: ${subject}\nFrom: ${sender}`
+    );
+
+    state.notifications.unshift({
+      id: `notif-${Date.now()}`,
+      timestamp: new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC',
+      channel: dispatch.channel,
+      category: 'Recruiter Reply',
+      title: notifTitle,
+      detail: `${parsed.actionRequired} (${dispatch.message})`,
+      delivered: true,
+    });
+
+    saveDbFile(state);
+    res.json({ ok: true, parsed, updatedApp, dispatch, state });
+  });
+
+  app.post('/api/notifications/test', async (req, res) => {
+    const state = ensureDbFile();
+    const {
+      subject = 'RemoteOps Real-Time Alert Test',
+      message = 'Your free multi-channel notification pipeline is active.',
+    } = req.body as { subject?: string; message?: string };
+
+    const dispatch = await dispatchMultiChannelAlert(state, `[RemoteOps Test] ${subject}`, message);
+
+    state.notifications.unshift({
+      id: `notif-${Date.now()}`,
+      timestamp: new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC',
+      channel: dispatch.channel,
+      category: 'System',
+      title: subject,
+      detail: dispatch.message,
+      delivered: true,
+    });
+    saveDbFile(state);
+    res.json({ ok: true, dispatch, notifications: state.notifications });
+  });
+
+  // Server-side Gemini AI CV Tailoring + Cover Letter (uses free-tier gemini-4-hydrogen with ThinkingLevel.HIGH)
+  app.post('/api/ai/tailor', async (req, res) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error:
+          'GEMINI_API_KEY is not configured in Settings > Secrets (or .env locally). Deterministic ATS keyword scoring still works offline without an API key.',
+      });
+      return;
+    }
+
+    const { cv, profile, jobTitle, company, jobDescription } = req.body;
+    if (!cv || !jobDescription) {
+      res.status(400).json({ error: 'CV and job description are required.' });
+      return;
+    }
+
+    try {
+      const prompt = `You are a senior engineering recruiter helping Olugbemi Moses, a Generalist Full-Stack Software Engineer based in Lagos, Nigeria (UTC+1 WAT), apply to remote international, Nigerian, Mercor/Alignerr, and visa-sponsored relocation roles (UK, Germany, Europe).
+CANDIDATE REAL PORTFOLIO (DRAW FROM THE MOST RELEVANT DOMAIN—DO NOT PIGEONHOLE INTO JUST EVENTS):
+- GMIND AI (Frontend Developer, Aug 2025 – Feb 2026): React, TypeScript, Tailwind CSS, React Context API, REST APIs for SaaS billing workflows, user management, dashboards, lazy loading, Agile code reviews.
+- Accredit Interactive (Software Engineering PPA): React + Express.js + SQLite AND PHP/Laravel + MySQL production platforms; transactional booking/payment reconciliation, row-level locking, idempotency, transaction rollback, cron jobs, automated testing, bulk Excel/PDF exports.
+- Selected Live Apps: Quick Trends (TypeScript/Node/Express layered backend: routes, controllers, services, repositories, adapters, domain logic), Healthcare ERP (React, TypeScript, Zustand, Supabase Auth & clinical dashboard), AI Chat App (React, Groq API, Vercel).
+- Education: Federal University of Technology, Akure (FUTA) — B.Agric.
+- Positioning rule: Frame him as an adaptable Generalist Full-Stack Engineer ready to learn any modern stack fast on the job, highlighting software patterns (layered architecture, SaaS billing UIs, database transactions, row-level locking, automated tests) rather than locking into the event industry unless the job specifically relates to events.
+
+ACTIVE CV VARIANT (${cv.name} — ${cv.track}):
+Headline: ${cv.headline}
+Summary: ${cv.summary}
+Skills: ${(cv.skills || []).join(', ')}
+Experience:
+${cv.experience}
+Projects:
+${cv.projects}
+
+TARGET JOB:
+Title: ${jobTitle || 'Software Engineer'}
+Company: ${company || 'Remote Company'}
+Job Description:
+${String(jobDescription).slice(0, 5000)}
+
+Produce a tailored generalist CV summary, 4 high-impact ATS bullet points matching the target role domain, a crisp 180-220 word cover letter, top priority keywords to weave in honestly, and a candid fit assessment including what to brush up before starting.`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              tailoredHeadline: { type: Type.STRING },
+              tailoredSummary: { type: Type.STRING },
+              tailoredBullets: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              coverLetter: { type: Type.STRING },
+              priorityKeywords: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              fitAssessment: { type: Type.STRING },
+            },
+          },
+        },
+      });
+
+      const parsed = JSON.parse((response.text ?? '{}').trim());
+      res.json({ ok: true, result: parsed });
+    } catch (err: any) {
+      const status = err?.status || 500;
+      res.status(status >= 400 && status < 600 ? status : 500).json({
+        error: err?.message || 'Gemini tailoring request failed.',
+      });
+    }
+  });
+
+  // Server-side Gemini AI Generalist Software Engineer & Mercor/Alignerr Mock Interview Coach
+  app.post('/api/ai/interview-coach', async (req, res) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error:
+          'GEMINI_API_KEY is not configured in Settings > Secrets (or .env locally). Use the built-in Generalist Full-Stack & Backend practice drills below offline.',
+      });
+      return;
+    }
+
+    const { platform, cv, mode, question, candidateAnswer } = req.body;
+    try {
+      if (mode === 'generate-questions') {
+        const response = await ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: `You are a supportive yet rigorous technical interview coach preparing Olugbemi Moses—a Generalist Full-Stack Engineer (React, TypeScript, Node/Express, PHP/Laravel, MySQL/SQLite/Supabase; experience at GMIND AI billing SaaS, Quick Trends layered backend, Healthcare ERP, Groq AI Chat, and Accredit Interactive transactional backends)—so he passes ${platform || 'Mercor / Remote Full-Stack'} interviews on Attempt #1 and can learn any remaining stack specifics on the job.
+
+Generate 4 realistic, fair Generalist Engineering interview/assessment questions anchored directly to his CV:
+${cv?.summary}
+Skills: ${(cv?.skills || []).join(', ')}
+Experience: ${cv?.experience}
+Projects: ${cv?.projects}
+
+Focus on practical API/layered architecture, SQL transactions/row-level locking/idempotency, frontend SaaS state & billing integration, and clear STAR storytelling across his general engineering portfolio (not restricted to events).`,
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                questions: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      prompt: { type: Type.STRING },
+                      whatScreenerLooksFor: { type: Type.STRING },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        });
+        const parsed = JSON.parse((response.text ?? '{}').trim());
+        res.json({ ok: true, questions: parsed.questions || [] });
+        return;
+      }
+
+      const evalResponse = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `Evaluate this Generalist Full-Stack Developer's practice answer for a ${platform || 'Mercor / Software Engineering'} interview.
+Question: ${question}
+Candidate Answer: ${candidateAnswer}
+
+Grade technical clarity, STAR structure, backend transaction/architecture reasoning, and readiness to learn on the job. Return score (0-100), strengths, concrete gaps to tighten before the real interview, and a crisp stronger framing example.`,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              score: { type: Type.INTEGER },
+              strengths: { type: Type.ARRAY, items: { type: Type.STRING } },
+              gaps: { type: Type.ARRAY, items: { type: Type.STRING } },
+              improvedFraming: { type: Type.STRING },
+            },
+          },
+        },
+      });
+      const parsedEval = JSON.parse((evalResponse.text ?? '{}').trim());
+      res.json({ ok: true, evaluation: parsedEval });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Interview coach request failed.' });
+    }
+  });
+
+  if (process.env.NODE_ENV === 'production') {
+    const distPath = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  } else {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`RemoteOps server listening on http://localhost:${PORT}`);
+  });
+}
+
+startServer();

@@ -1,0 +1,23 @@
+name: RemoteOps 24/7 Free Job Watcher
+
+on:
+  schedule:
+    - cron: "*/30 * * * *" # Runs every 30 minutes for free on GitHub public repos
+  workflow_dispatch:
+
+jobs:
+  watch-jobs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Scan Free Remote & Relocation Feeds + Notify Telegram/WhatsApp
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          CALLMEBOT_PHONE: ${{ secrets.CALLMEBOT_PHONE }}
+          CALLMEBOT_API_KEY: ${{ secrets.CALLMEBOT_API_KEY }}
+          LINKEDIN_RSS_URL: ${{ secrets.LINKEDIN_RSS_URL }}
+        run: node scripts/job-watcher.mjs

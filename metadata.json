@@ -1,0 +1,6 @@
+{
+  "name": "RemoteOps — Free Job Auto-Apply & CV Workbench",
+  "description": "Zero-cost remote engineering job discovery, multi-CV ATS keyword optimizer, Mercor & Alignerr interview coach, application tracker, and downloadable Playwright laptop automation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
