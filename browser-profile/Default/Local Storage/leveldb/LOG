@@ -1,3 +1,9 @@
-2026/12/09-01:13:00.385 3b80 Reusing MANIFEST C:\Users\user\Desktop\remoteops\browser-profile\Default\Local Storage\leveldb/MANIFEST-000001
-2026/12/09-01:13:00.387 3b80 Recovering log #3
-2026/12/09-01:13:00.391 3b80 Reusing old log C:\Users\user\Desktop\remoteops\browser-profile\Default\Local Storage\leveldb/000003.log 
+2026/12/09-22:36:07.386 45dc Reusing MANIFEST C:\Users\user\Desktop\remoteops\browser-profile\Default\Local Storage\leveldb/MANIFEST-000001
+2026/12/09-22:36:07.388 45dc Recovering log #3
+2026/12/09-22:36:07.394 45dc Reusing old log C:\Users\user\Desktop\remoteops\browser-profile\Default\Local Storage\leveldb/000003.log 
+2026/12/09-22:37:27.970 5eb8 Level-0 table #5: started
+2026/12/09-22:37:27.993 5eb8 Level-0 table #5: 102081 bytes OK
+2026/12/09-22:37:27.997 5eb8 Delete type=0 #3
+2026/12/09-22:38:00.424 5eb8 Level-0 table #7: started
+2026/12/09-22:38:00.445 5eb8 Level-0 table #7: 112195 bytes OK
+2026/12/09-22:38:00.449 5eb8 Delete type=0 #4

@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "tsx server.ts",
+    "agent": "node scripts/auto-apply-agent.mjs --auto",
+    "agent:watch": "node scripts/auto-apply-agent.mjs --auto --watch",
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",

@@ -31,7 +31,11 @@ interface AnswerEvaluation {
   improvedFraming: string;
 }
 
-type DrillTrack = "Generalist-FullStack" | "Mercor" | "Alignerr";
+type DrillTrack =
+  | "Generalist-FullStack"
+  | "Mercor"
+  | "Mercor-Claim-Defense"
+  | "Alignerr";
 
 const OFFLINE_DRILL_PROMPTS: Record<DrillTrack, PracticePrompt[]> = {
   "Generalist-FullStack": [
@@ -72,6 +76,26 @@ const OFFLINE_DRILL_PROMPTS: Record<DrillTrack, PracticePrompt[]> = {
         "If an AI model generates an Express or Laravel webhook endpoint that looks clean on the surface but creates duplicate records under concurrent retries, what failure modes do you inspect first?",
       whatScreenerLooksFor:
         "Missing DB transactions, lack of row-level locking or unique idempotency keys, improper rollback handling, and missing HTTP 409/422 status handling.",
+    },
+  ],
+  "Mercor-Claim-Defense": [
+    {
+      prompt:
+        "Your CV lists row-level locking and idempotency in PHP/Laravel + MySQL. Explain exactly how a duplicate payment callback happens and what happens inside your transaction lock step by step.",
+      whatScreenerLooksFor:
+        "Prompt 5 Honesty Check: Explain DB::transaction + SELECT ... FOR UPDATE (or lockForUpdate()), checking existing processed status inside the lock, unique constraint fallback, and rollback on failure.",
+    },
+    {
+      prompt:
+        "Your CV highlights automated tests for ticket credential generation, missing records, and transaction rollback. How would a Mercor engineer verify those rollbacks actually fired in tests?",
+      whatScreenerLooksFor:
+        "Prompt 5 Honesty Check: Assert database count stayed unchanged after forced mid-transaction error, assert HTTP/domain error returned, and verify idempotent second calls return the existing credential.",
+    },
+    {
+      prompt:
+        "Your CV highlights Quick Trends layered backend architecture (routes, controllers, services, repositories, adapters). Give an example of swapping an external API response without touching domain logic.",
+      whatScreenerLooksFor:
+        "Prompt 5 Honesty Check: Show how the adapter maps raw vendor fields into clean typed internal DTOs so service/domain rules remain testable offline.",
     },
   ],
   Alignerr: [
@@ -478,6 +502,9 @@ export function AiPlatformsView({ cvs }: AiPlatformsViewProps) {
                     Generalist Full-Stack (Learn-on-Job Ready)
                   </option>
                   <option value="Mercor">Mercor AI Interview</option>
+                  <option value="Mercor-Claim-Defense">
+                    Mercor Claim Defense (Prompt 5 Drill)
+                  </option>
                   <option value="Alignerr">Alignerr Coding Rubric</option>
                 </select>
 
@@ -740,6 +767,75 @@ export function AiPlatformsView({ cvs }: AiPlatformsViewProps) {
                 </div>
               </div>
             )}
+          </section>
+
+          {/* Mercor Tonight Launchpad: Two-Account Safety + Cohort Eligibility */}
+          <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Mercor Tonight Action Plan &amp; Account Rules
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Use your uploaded Mercor CV Guide + clean single-account setup
+                  before taking any assessment tonight
+                </p>
+              </div>
+              <a
+                href="https://work.mercor.com/explore"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 self-start"
+              >
+                Open Mercor Explore
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              </a>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 space-y-1.5">
+                <p className="text-xs font-semibold text-amber-900">
+                  1. Fix Your Two Mercor Accounts First
+                </p>
+                <p className="text-xs leading-relaxed text-amber-900/90">
+                  Mercor strictly allows{" "}
+                  <strong>one verified account per person</strong> (KYC + face
+                  check). Audit your older account email vs your new one
+                  tonight, pick ONE single active account, and close or leave
+                  the duplicate unverified so neither gets banned.
+                </p>
+              </div>
+
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-1.5">
+                <p className="text-xs font-semibold text-slate-900">
+                  2. Windows Eligibility (Odin vs Dawn &amp; SWE)
+                </p>
+                <p className="text-xs leading-relaxed text-slate-600">
+                  <strong>Project Odin</strong> required a MacBook (skip on
+                  Windows). Focus on{" "}
+                  <strong>
+                    browser/IDE Software Engineering, Full-Stack Debugging, SQL,
+                    and Rubric Evaluation
+                  </strong>{" "}
+                  listings on Mercor Explore (including Project Dawn cohorts
+                  when Windows/web eligible) matching your React/TS/Node/PHP
+                  stack.
+                </p>
+              </div>
+
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-1.5">
+                <p className="text-xs font-semibold text-slate-900">
+                  3. Tonight&apos;s 60-Minute Checklist
+                </p>
+                <p className="text-xs leading-relaxed text-slate-600">
+                  (a) Open <strong>CV Vault → Mercor CV Guide Studio</strong>,
+                  add true metrics &amp; export clean single-column PDF. (b)
+                  Update Mercor profile fields to match CV. (c) Rehearse 3
+                  questions above on <strong>Mercor Claim Defense</strong> via
+                  mic. (d) Take real interview with NO AI tools open.
+                </p>
+              </div>
+            </div>
           </section>
 
           {/* Eligibility & Edge-Case Directory */}

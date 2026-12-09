@@ -1,2 +1,3 @@
-2026/12/09-01:15:06.911 4020 Creating DB C:\Users\user\Desktop\remoteops\browser-profile\Default\IndexedDB\https_www.lever.co_0.indexeddb.leveldb since it was missing.
-2026/12/09-01:15:07.061 4020 Reusing MANIFEST C:\Users\user\Desktop\remoteops\browser-profile\Default\IndexedDB\https_www.lever.co_0.indexeddb.leveldb/MANIFEST-000001
+2026/12/09-22:41:22.941 5324 Reusing MANIFEST C:\Users\user\Desktop\remoteops\browser-profile\Default\IndexedDB\https_www.lever.co_0.indexeddb.leveldb/MANIFEST-000001
+2026/12/09-22:41:22.946 5324 Recovering log #3
+2026/12/09-22:41:22.948 5324 Reusing old log C:\Users\user\Desktop\remoteops\browser-profile\Default\IndexedDB\https_www.lever.co_0.indexeddb.leveldb/000003.log 

@@ -3,10 +3,12 @@ import {
   Download,
   ExternalLink,
   Mail,
+  Play,
   Plus,
   Search,
   Trash2,
 } from "lucide-react";
+import { classifyApplyCompatibility } from "../lib/mercorEngine";
 import {
   ApplicationStatus,
   CVVariant,
@@ -26,6 +28,7 @@ interface TrackerViewProps {
     updatedApp?: TrackedApplication;
     dispatch?: { message: string };
   }) => void;
+  onRefreshWorkspace?: () => void;
 }
 
 const STATUS_OPTIONS: ApplicationStatus[] = [
@@ -53,6 +56,7 @@ export function TrackerView({
   onDeleteApplication,
   onAddApplication,
   onEmailIngested,
+  onRefreshWorkspace,
 }: TrackerViewProps) {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<ApplicationStatus | "All">(
@@ -76,6 +80,37 @@ export function TrackerView({
   const [parseLoading, setParseLoading] = useState(false);
   const [parseFeedback, setParseFeedback] = useState<string | null>(null);
 
+  // One-click Auto-Apply status
+  const [agentNotice, setAgentNotice] = useState<string | null>(null);
+  const [runningAgent, setRunningAgent] = useState(false);
+  const queuedReadyCount = useMemo(
+    () =>
+      applications.filter(
+        (a) => a.status === "Queued" && a.autoApplyReady !== false,
+      ).length,
+    [applications],
+  );
+
+  const handleRunAgentBatch = async () => {
+    setRunningAgent(true);
+    setAgentNotice(null);
+    try {
+      const res = await fetch("/api/automation/run-agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ auto: true }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not launch agent");
+      setAgentNotice(data.message);
+      setTimeout(() => onRefreshWorkspace?.(), 4000);
+    } catch (err: any) {
+      setAgentNotice(err?.message || "Unable to start Playwright agent.");
+    } finally {
+      setRunningAgent(false);
+    }
+  };
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return applications.filter((app) => {
@@ -95,6 +130,11 @@ export function TrackerView({
     }
     setFormError(null);
     const chosenCv = cvs.find((c) => c.id === newCvId) ?? cvs[0];
+    const targetUrl = newUrl.trim() || "https://remotive.com";
+    const compat = classifyApplyCompatibility(
+      targetUrl,
+      newPlatform.trim() || "Direct",
+    );
     onAddApplication({
       id: `app-${Date.now()}`,
       jobTitle: newTitle.trim(),
@@ -106,12 +146,12 @@ export function TrackerView({
       cvVariantId: chosenCv?.id ?? "cv-fullstack",
       cvVariantName: chosenCv?.name ?? "Default CV",
       atsScore: 80,
-      applyUrl: newUrl.trim() || "https://remotive.com",
+      applyUrl: targetUrl,
       salary: "Not disclosed",
       appliedAt: new Date().toISOString().slice(0, 10),
       lastUpdated: new Date().toISOString().slice(0, 10),
-      notes: "Added manually to queue.",
-      autoApplyReady: true,
+      notes: `Added manually (${compat.mode}).`,
+      autoApplyReady: compat.autoApplySupported,
     });
     setNewTitle("");
     setNewCompany("");
@@ -202,6 +242,24 @@ export function TrackerView({
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {queuedReadyCount > 0 ? (
+            <button
+              type="button"
+              onClick={handleRunAgentBatch}
+              disabled={runningAgent}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap"
+            >
+              <Play className="h-4 w-4" aria-hidden="true" />
+              {runningAgent
+                ? "Launching..."
+                : `Run Auto-Apply (${queuedReadyCount} Queued)`}
+            </button>
+          ) : (
+            <span className="text-xs text-slate-500">
+              Sync Live Jobs or paste a direct Greenhouse/Lever/Ashby URL to
+              auto-apply
+            </span>
+          )}
           <button
             type="button"
             onClick={handleExportCsv}
@@ -220,6 +278,12 @@ export function TrackerView({
           </button>
         </div>
       </div>
+
+      {agentNotice && (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
+          {agentNotice}
+        </div>
+      )}
 
       {showAddForm && (
         <form

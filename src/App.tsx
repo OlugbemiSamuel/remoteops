@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Briefcase,
   Cpu,
@@ -8,14 +8,14 @@ import {
   ListChecks,
   Menu,
   X,
-} from 'lucide-react';
-import { AiPlatformsView } from './components/AiPlatformsView';
-import { AutomationHubView } from './components/AutomationHubView';
-import { CvVaultView, TailorDraftTarget } from './components/CvVaultView';
-import { JobsDiscoveryView } from './components/JobsDiscoveryView';
-import { OverviewView } from './components/OverviewView';
-import { TrackerView } from './components/TrackerView';
-import { INITIAL_WORKSPACE_STATE } from './lib/seedData';
+} from "lucide-react";
+import { AiPlatformsView } from "./components/AiPlatformsView";
+import { AutomationHubView } from "./components/AutomationHubView";
+import { CvVaultView, TailorDraftTarget } from "./components/CvVaultView";
+import { JobsDiscoveryView } from "./components/JobsDiscoveryView";
+import { OverviewView } from "./components/OverviewView";
+import { TrackerView } from "./components/TrackerView";
+import { INITIAL_WORKSPACE_STATE } from "./lib/seedData";
 import type {
   ApplicationStatus,
   CandidateProfile,
@@ -25,23 +25,33 @@ import type {
   RemoteJob,
   TrackedApplication,
   WorkspaceState,
-} from './types';
+} from "./types";
 
-type NavTab = 'overview' | 'jobs' | 'resumes' | 'tracker' | 'ai-platforms' | 'automation';
+type NavTab =
+  | "overview"
+  | "jobs"
+  | "resumes"
+  | "tracker"
+  | "ai-platforms"
+  | "automation";
 
-const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard }> = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'jobs', label: 'Live Jobs', icon: Briefcase },
-  { id: 'resumes', label: 'CV Vault & ATS', icon: FileText },
-  { id: 'tracker', label: 'Tracker & Inbox', icon: ListChecks },
-  { id: 'ai-platforms', label: 'Interview & Growth', icon: Cpu },
-  { id: 'automation', label: 'Laptop Control', icon: Laptop },
+const NAV_ITEMS: Array<{
+  id: NavTab;
+  label: string;
+  icon: typeof LayoutDashboard;
+}> = [
+  { id: "overview", label: "Overview", icon: LayoutDashboard },
+  { id: "jobs", label: "Live Jobs", icon: Briefcase },
+  { id: "resumes", label: "CV Vault & ATS", icon: FileText },
+  { id: "tracker", label: "Tracker & Inbox", icon: ListChecks },
+  { id: "ai-platforms", label: "Interview & Growth", icon: Cpu },
+  { id: "automation", label: "Laptop Control", icon: Laptop },
 ];
 
-const LOCAL_STORAGE_KEY = 'remoteops_workspace_backup_v3';
+const LOCAL_STORAGE_KEY = "remoteops_workspace_backup_v3";
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<NavTab>('overview');
+  const [activeTab, setActiveTab] = useState<NavTab>("overview");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [workspace, setWorkspace] = useState<WorkspaceState>(() => {
@@ -58,13 +68,15 @@ export default function App() {
   const [jobsLoading, setJobsLoading] = useState(false);
   const [jobsError, setJobsError] = useState<string | null>(null);
   const [sourcesOk, setSourcesOk] = useState<string[]>([]);
-  const [sourceMode, setSourceMode] = useState<string>('pending');
+  const [sourceMode, setSourceMode] = useState<string>("pending");
 
-  const [tailorDraft, setTailorDraft] = useState<TailorDraftTarget | null>(null);
+  const [tailorDraft, setTailorDraft] = useState<TailorDraftTarget | null>(
+    null,
+  );
 
   // Hydrate workspace from Express server on mount
   useEffect(() => {
-    fetch('/api/workspace')
+    fetch("/api/workspace")
       .then((res) => (res.ok ? res.json() : null))
       .then((data: WorkspaceState | null) => {
         if (data && data.profile && Array.isArray(data.applications)) {
@@ -84,9 +96,9 @@ export default function App() {
     } catch {
       // ignore quota errors
     }
-    fetch('/api/workspace', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+    fetch("/api/workspace", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(next),
     }).catch(() => {
       // Server sync best-effort; localStorage already updated
@@ -97,14 +109,16 @@ export default function App() {
     setJobsLoading(true);
     setJobsError(null);
     try {
-      const res = await fetch(`/api/jobs/discover${forceRefresh ? '?refresh=1' : ''}`);
+      const res = await fetch(
+        `/api/jobs/discover${forceRefresh ? "?refresh=1" : ""}`,
+      );
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed loading jobs');
+      if (!res.ok) throw new Error(data.error || "Failed loading jobs");
       setJobs(data.jobs || []);
       setSourcesOk(data.sourcesOk || []);
-      setSourceMode(data.sourceMode || 'live');
+      setSourceMode(data.sourceMode || "live");
     } catch (err: any) {
-      setJobsError(err.message || 'Unable to reach remote job feeds.');
+      setJobsError(err.message || "Unable to reach remote job feeds.");
     } finally {
       setJobsLoading(false);
     }
@@ -116,7 +130,7 @@ export default function App() {
 
   const trackedUrls = useMemo(
     () => new Set(workspace.applications.map((a) => a.applyUrl)),
-    [workspace.applications]
+    [workspace.applications],
   );
 
   const handleQueueJob = (job: RemoteJob, cv: CVVariant, atsScore: number) => {
@@ -127,7 +141,7 @@ export default function App() {
       platform: job.source,
       atsType: job.atsType,
       track: job.track,
-      status: 'Queued',
+      status: "Queued",
       cvVariantId: cv.id,
       cvVariantName: cv.name,
       atsScore,
@@ -136,7 +150,7 @@ export default function App() {
       appliedAt: new Date().toISOString().slice(0, 10),
       lastUpdated: new Date().toISOString().slice(0, 10),
       notes: `Queued from ${job.source}. Location: ${job.location}`,
-      autoApplyReady: job.atsType !== 'AI Platform',
+      autoApplyReady: job.atsType !== "AI Platform",
     };
     persistWorkspace({
       ...workspace,
@@ -148,10 +162,10 @@ export default function App() {
     setTailorDraft({
       jobTitle: job.title,
       company: job.company,
-      jobDescription: `${job.title} at ${job.company} (${job.location})\nStack: ${job.tags.join(', ')}\n\n${job.description}`,
+      jobDescription: `${job.title} at ${job.company} (${job.location})\nStack: ${job.tags.join(", ")}\n\n${job.description}`,
       cvId: cv.id,
     });
-    setActiveTab('resumes');
+    setActiveTab("resumes");
   };
 
   const handleSaveCv = (updated: CVVariant) => {
@@ -176,13 +190,20 @@ export default function App() {
     });
   };
 
-  const handleUpdateApplicationStatus = (id: string, status: ApplicationStatus) => {
+  const handleUpdateApplicationStatus = (
+    id: string,
+    status: ApplicationStatus,
+  ) => {
     persistWorkspace({
       ...workspace,
       applications: workspace.applications.map((app) =>
         app.id === id
-          ? { ...app, status, lastUpdated: new Date().toISOString().slice(0, 10) }
-          : app
+          ? {
+              ...app,
+              status,
+              lastUpdated: new Date().toISOString().slice(0, 10),
+            }
+          : app,
       ),
     });
   };
@@ -203,7 +224,7 @@ export default function App() {
 
   const handleSaveSettings = (
     profile: CandidateProfile,
-    notificationSettings: NotificationSettings
+    notificationSettings: NotificationSettings,
   ) => {
     persistWorkspace({
       ...workspace,
@@ -219,23 +240,47 @@ export default function App() {
     });
   };
 
+  const refreshWorkspaceFromServer = useCallback(() => {
+    fetch("/api/workspace")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: WorkspaceState | null) => {
+        if (data && data.profile && Array.isArray(data.applications)) {
+          setWorkspace(data);
+          try {
+            localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(data));
+          } catch {
+            // ignore
+          }
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const handleNotifyMatches = async (): Promise<string> => {
-    const res = await fetch('/api/jobs/notify-matches', { method: 'POST' });
+    const res = await fetch("/api/jobs/notify-matches", { method: "POST" });
     const data = await res.json();
     if (!res.ok) {
-      throw new Error(data.error || 'Unable to scan and dispatch job alerts.');
+      throw new Error(data.error || "Unable to scan and dispatch job alerts.");
     }
-    if (Array.isArray(data.notifications)) {
+    if (Array.isArray(data.notifications) || Array.isArray(data.applications)) {
       persistWorkspace({
         ...workspace,
-        notifications: data.notifications,
+        applications: Array.isArray(data.applications)
+          ? data.applications
+          : workspace.applications,
+        notifications: Array.isArray(data.notifications)
+          ? data.notifications
+          : workspace.notifications,
       });
     }
     const count = Array.isArray(data.matches) ? data.matches.length : 0;
-    return `${count} Junior/Visa matches processed — ${data.dispatch?.message || 'logged in-app.'}`;
+    const queued =
+      typeof data.queuedAddedCount === "number" ? data.queuedAddedCount : 0;
+    return `${count} matches found${queued > 0 ? ` (${queued} auto-queued)` : ""} — ${data.dispatch?.message || "logged in-app."}`;
   };
 
-  const currentTabLabel = NAV_ITEMS.find((n) => n.id === activeTab)?.label ?? 'Overview';
+  const currentTabLabel =
+    NAV_ITEMS.find((n) => n.id === activeTab)?.label ?? "Overview";
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex">
@@ -247,7 +292,10 @@ export default function App() {
           </span>
         </div>
 
-        <nav aria-label="Workspace navigation" className="flex-1 space-y-1 px-3 py-4">
+        <nav
+          aria-label="Workspace navigation"
+          className="flex-1 space-y-1 px-3 py-4"
+        >
           {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
             const active = activeTab === id;
             return (
@@ -257,8 +305,8 @@ export default function App() {
                 onClick={() => setActiveTab(id)}
                 className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
                   active
-                    ? 'bg-blue-50 text-blue-700'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    ? "bg-blue-50 text-blue-700"
+                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                 }`}
               >
                 <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -269,11 +317,13 @@ export default function App() {
         </nav>
 
         <div className="border-t border-slate-200 p-4 text-xs text-slate-600">
-          <p className="font-semibold text-slate-900 truncate">{workspace.profile.fullName}</p>
+          <p className="font-semibold text-slate-900 truncate">
+            {workspace.profile.fullName}
+          </p>
           <p className="mt-0.5 truncate">{workspace.profile.location}</p>
           <p className="mt-1 font-mono text-slate-500 tabular-nums">
-            {workspace.applications.filter((a) => a.status === 'Queued').length} queued ·{' '}
-            {workspace.cvs.length} CVs
+            {workspace.applications.filter((a) => a.status === "Queued").length}{" "}
+            queued · {workspace.cvs.length} CVs
           </p>
         </div>
       </aside>
@@ -288,7 +338,9 @@ export default function App() {
           />
           <aside className="relative z-10 flex w-64 flex-col bg-white border-r border-slate-200">
             <div className="flex h-14 items-center justify-between border-b border-slate-200 px-5">
-              <span className="font-display text-lg font-bold text-slate-900">RemoteOps</span>
+              <span className="font-display text-lg font-bold text-slate-900">
+                RemoteOps
+              </span>
               <button
                 type="button"
                 aria-label="Close navigation menu"
@@ -309,8 +361,8 @@ export default function App() {
                   }}
                   className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium ${
                     activeTab === id
-                      ? 'bg-blue-50 text-blue-700'
-                      : 'text-slate-700 hover:bg-slate-100'
+                      ? "bg-blue-50 text-blue-700"
+                      : "text-slate-700 hover:bg-slate-100"
                   }`}
                 >
                   <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -337,14 +389,18 @@ export default function App() {
             </button>
             <div className="flex items-center gap-2 text-sm text-slate-500 truncate">
               <span className="hidden sm:inline">Workspace</span>
-              <span className="hidden sm:inline" aria-hidden="true">/</span>
-              <span className="font-semibold text-slate-900 truncate">{currentTabLabel}</span>
+              <span className="hidden sm:inline" aria-hidden="true">
+                /
+              </span>
+              <span className="font-semibold text-slate-900 truncate">
+                {currentTabLabel}
+              </span>
             </div>
           </div>
 
           <button
             type="button"
-            onClick={() => setActiveTab('automation')}
+            onClick={() => setActiveTab("automation")}
             className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-slate-800 whitespace-nowrap shrink-0"
           >
             Download Laptop Agent
@@ -352,7 +408,7 @@ export default function App() {
         </header>
 
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 md:px-8 md:py-8">
-          {activeTab === 'overview' && (
+          {activeTab === "overview" && (
             <OverviewView
               applications={workspace.applications}
               notifications={workspace.notifications}
@@ -360,7 +416,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'jobs' && (
+          {activeTab === "jobs" && (
             <JobsDiscoveryView
               jobs={jobs}
               cvs={workspace.cvs}
@@ -376,7 +432,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'resumes' && (
+          {activeTab === "resumes" && (
             <CvVaultView
               profile={workspace.profile}
               cvs={workspace.cvs}
@@ -387,30 +443,23 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'tracker' && (
+          {activeTab === "tracker" && (
             <TrackerView
               applications={workspace.applications}
               cvs={workspace.cvs}
               onUpdateStatus={handleUpdateApplicationStatus}
               onDeleteApplication={handleDeleteApplication}
               onAddApplication={handleAddApplication}
-              onEmailIngested={() => {
-                // Re-fetch synced state from server after email ingestion
-                fetch('/api/workspace')
-                  .then((r) => (r.ok ? r.json() : null))
-                  .then((data) => {
-                    if (data) {
-                      setWorkspace(data);
-                      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(data));
-                    }
-                  });
-              }}
+              onEmailIngested={refreshWorkspaceFromServer}
+              onRefreshWorkspace={refreshWorkspaceFromServer}
             />
           )}
 
-          {activeTab === 'ai-platforms' && <AiPlatformsView cvs={workspace.cvs} />}
+          {activeTab === "ai-platforms" && (
+            <AiPlatformsView cvs={workspace.cvs} />
+          )}
 
-          {activeTab === 'automation' && (
+          {activeTab === "automation" && (
             <AutomationHubView
               profile={workspace.profile}
               cvs={workspace.cvs}
@@ -419,6 +468,7 @@ export default function App() {
               notifications={workspace.notifications}
               onSaveSettings={handleSaveSettings}
               onNotificationsUpdated={handleNotificationsUpdated}
+              onRefreshWorkspace={refreshWorkspaceFromServer}
             />
           )}
         </main>

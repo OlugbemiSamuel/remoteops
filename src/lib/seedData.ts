@@ -4,6 +4,7 @@ export const INITIAL_WORKSPACE_STATE: WorkspaceState = {
   profile: {
     fullName: "Olugbemi Moses",
     email: "olugbemimoses13@gmail.com",
+    phone: "+2348141379869",
     location: "Yaba, Lagos, Nigeria (WAT / UTC+1)",
     timezone: "UTC+1 (Africa/Lagos)",
     githubUrl: "https://github.com/moses-dev",
@@ -215,8 +216,8 @@ export const INITIAL_WORKSPACE_STATE: WorkspaceState = {
       appliedAt: "2026-12-08",
       lastUpdated: "2026-12-08",
       notes:
-        "Sample queued entry. Queue real live jobs from Live Jobs for Playwright auto-apply.",
-      autoApplyReady: true,
+        "Sample directory reference. Sync Live Jobs to auto-queue real direct job listings.",
+      autoApplyReady: false,
     },
     {
       id: "app-5",
@@ -234,8 +235,8 @@ export const INITIAL_WORKSPACE_STATE: WorkspaceState = {
       appliedAt: "2026-12-08",
       lastUpdated: "2026-12-08",
       notes:
-        "Queue real live jobs from the Live Jobs tab so auto-apply-agent.mjs opens direct apply links.",
-      autoApplyReady: true,
+        "Sample directory reference. Sync Live Jobs to queue individual company apply forms.",
+      autoApplyReady: false,
     },
   ],
   notifications: [
@@ -274,6 +275,8 @@ export const INITIAL_WORKSPACE_STATE: WorkspaceState = {
     notifyOnApplied: false,
     notifyOnRejection: true,
     notifyOnNewHighMatchJob: true,
+    autoQueueMatches: true,
+    autoSubmitCleanForms: true,
   },
 };
 
@@ -285,10 +288,10 @@ export const AI_PLATFORM_DIRECTORY = [
     evaluationFormat:
       "Resume + Portfolio Review + 15–25 min Proctored AI Video/Audio Interview",
     proctoringRisk:
-      "Strict: Webcam + gaze/latency tracking; ~3 official retakes max. Never use live AI overlays.",
+      "Strict: ONE account only (duplicate accounts risk KYC ban). Webcam + gaze tracking; ~3 retakes max. Never use live AI overlays.",
     recommendedStrategy:
-      "Lead with your generalist portfolio (GMIND AI SaaS/billing, Quick Trends layered Node architecture, and SQL row-level locking/idempotency tests) so you pass on attempt #1.",
-    applyUrl: "https://work.mercor.com/",
+      "Keep only ONE account, polish a clean single-column CV with real metrics (Mercor CV Guide Studio), sync profile fields verbatim, skip Mac-only cohorts (Odin) on Windows, and rehearse Project Dawn / Generalist SWE & Rubric defense out loud.",
+    applyUrl: "https://work.mercor.com/explore",
   },
   {
     name: "Alignerr",

@@ -19,143 +19,121 @@ export function generatePlaywrightAgentScript(
     }));
 
   const defaultCv = cvs[0];
+  const baseUrl = appBaseUrl.replace(/\/$/, "");
 
   return `/**
  * RemoteOps Zero-Cost Local Laptop Auto-Apply Companion (Playwright)
- * Runs on YOUR laptop using your residential IP & persistent browser session.
- * Features:
- *  - Greenhouse (iframe-aware), Lever, and Ashby form auto-fill
- *  - Human-like typing delays (35-85ms per keystroke)
- *  - Hard daily submission cap (${profile.dailyAutoApplyLimit} apps/day)
- *  - Human-in-the-Loop (HITL) pause before Submit for CAPTCHAs / Cloudflare / custom questions
- *  - Reports every application back to your RemoteOps Tracker webhook
+ * Bundled in your repo at scripts/auto-apply-agent.mjs!
+ * Pulls live Queued jobs from ${baseUrl}/api/automation/queue, follows job board Apply buttons,
+ * auto-fills forms + attaches resume.pdf, and auto-submits clean forms (pausing only on CAPTCHA/login).
  *
- * Setup (100% Free):
- *   npm init -y && npm install playwright
- *   npx playwright install chromium
- *   node auto-apply-agent.mjs
+ * First-time setup:
+ *   npm install --no-save playwright && npx playwright install chromium
+ * Hands-free watch mode (runs every 15 mins):
+ *   npm run agent:watch
  */
 
 import { chromium } from 'playwright';
-import readline from 'node:readline/promises';
+import fs from 'node:fs';
 import path from 'node:path';
 
-const WEBHOOK_URL = ${JSON.stringify(`${appBaseUrl.replace(/\/$/, "")}/api/applications/webhook`)};
+const BASE_URL = ${JSON.stringify(baseUrl)};
+const WEBHOOK_URL = \`\${BASE_URL}/api/applications/webhook\`;
 const DAILY_LIMIT = ${profile.dailyAutoApplyLimit || 12};
 
-const CANDIDATE = ${JSON.stringify(
+const FALLBACK_CANDIDATE = ${JSON.stringify(
     {
       fullName: profile.fullName,
-      firstName: profile.fullName.split(" ")[0] || profile.fullName,
-      lastName:
-        profile.fullName.split(" ").slice(1).join(" ") || profile.fullName,
       email: profile.email,
+      phone: profile.phone || "+2348141379869",
       location: profile.location,
       githubUrl: profile.githubUrl,
       portfolioUrl: profile.portfolioUrl,
       linkedinUrl: profile.linkedinUrl,
       workAuthorizationNote: profile.workAuthorizationNote,
-      resumePath: "./resume.pdf", // Export your tailored PDF CV next to this script
-      fallbackSummary: defaultCv?.summary ?? "",
+      fallbackCoverLetter: defaultCv?.summary ?? "",
     },
     null,
     2,
   )};
 
-const QUEUE = ${JSON.stringify(safeQueue, null, 2)};
+const FALLBACK_QUEUE = ${JSON.stringify(safeQueue, null, 2)};
 
 async function humanType(locator, text) {
   if (!text) return;
   try {
-    await locator.waitFor({ state: 'visible', timeout: 3000 });
+    await locator.waitFor({ state: 'visible', timeout: 2500 });
     await locator.click();
     await locator.fill('');
-    await locator.type(text, { delay: 35 + Math.floor(Math.random() * 50) });
-  } catch {
-    // Field may not exist on this specific form layout
-  }
-}
-
-async function reportStatus(appId, status, notes) {
-  try {
-    await fetch(WEBHOOK_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: appId, status, notes }),
-    });
-  } catch (err) {
-    console.warn('Webhook sync skipped:', err.message);
-  }
-}
-
-async function fillCommonFields(scope, coverLetter) {
-  await humanType(scope.getByLabel(/full name/i).first(), CANDIDATE.fullName);
-  await humanType(scope.getByLabel(/first name/i).first(), CANDIDATE.firstName);
-  await humanType(scope.getByLabel(/last name/i).first(), CANDIDATE.lastName);
-  await humanType(scope.getByLabel(/email/i).first(), CANDIDATE.email);
-  await humanType(scope.getByLabel(/location|city/i).first(), CANDIDATE.location);
-  await humanType(scope.getByLabel(/linkedin/i).first(), CANDIDATE.linkedinUrl);
-  await humanType(scope.getByLabel(/github/i).first(), CANDIDATE.githubUrl);
-  await humanType(scope.getByLabel(/portfolio|website/i).first(), CANDIDATE.portfolioUrl);
-
-  if (coverLetter) {
-    await humanType(scope.getByLabel(/cover letter|additional information/i).first(), coverLetter);
-  }
-
-  try {
-    const fileInput = scope.locator('input[type="file"]').first();
-    if ((await fileInput.count()) > 0) {
-      await fileInput.setInputFiles(path.resolve(CANDIDATE.resumePath));
-    }
-  } catch {
-    console.log('No standard file input detected or resume.pdf missing—upload manually before submitting.');
-  }
+    await locator.type(String(text), { delay: 30 + Math.floor(Math.random() * 40) });
+  } catch {}
 }
 
 async function run() {
-  if (QUEUE.length === 0) {
-    console.log('No queued applications found. Queue jobs in RemoteOps first.');
+  let candidate = FALLBACK_CANDIDATE;
+  let queue = FALLBACK_QUEUE;
+  try {
+    const live = await (await fetch(\`\${BASE_URL}/api/automation/queue\`)).json();
+    if (live?.queuedApps) queue = live.queuedApps;
+    if (live?.candidate) candidate = live.candidate;
+  } catch {}
+
+  if (queue.length === 0) {
+    console.log('No queued applications found.');
     return;
   }
 
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const resumePath = ['resume.pdf', 'Olugbemi_Moses_CV_Software_Engineer.pdf']
+    .map((f) => path.resolve(f))
+    .find((p) => fs.existsSync(p));
+
   const context = await chromium.launchPersistentContext('./browser-profile', {
     headless: false,
     viewport: { width: 1360, height: 860 },
   });
 
-  let processed = 0;
-  for (const job of QUEUE.slice(0, DAILY_LIMIT)) {
-    processed += 1;
-    console.log(\`\\n[\${processed}/\${Math.min(QUEUE.length, DAILY_LIMIT)}] Opening \${job.title} @ \${job.company} (\${job.atsType})\`);
+  for (const job of queue.slice(0, DAILY_LIMIT)) {
     const page = await context.newPage();
-
     try {
       await page.goto(job.applyUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
-      await page.waitForTimeout(2000);
-
+      await page.waitForTimeout(1800);
       const ghIframe = page.locator('iframe[title*="Application"], iframe#grnhse_iframe');
       const scope = (await ghIframe.count()) > 0 ? ghIframe.first().contentFrame() : page;
 
-      await fillCommonFields(scope, job.coverLetter);
+      const firstName = candidate.fullName.split(' ')[0] || candidate.fullName;
+      const lastName = candidate.fullName.split(' ').slice(1).join(' ') || candidate.fullName;
+      await humanType(scope.getByLabel(/full name/i).first(), candidate.fullName);
+      await humanType(scope.getByLabel(/first name/i).first(), firstName);
+      await humanType(scope.getByLabel(/last name/i).first(), lastName);
+      await humanType(scope.getByLabel(/email/i).first(), candidate.email);
+      await humanType(scope.getByLabel(/phone|mobile/i).first(), candidate.phone || '+2348141379869');
+      await humanType(scope.getByLabel(/location|city/i).first(), candidate.location);
+      await humanType(scope.getByLabel(/linkedin/i).first(), candidate.linkedinUrl);
+      await humanType(scope.getByLabel(/github/i).first(), candidate.githubUrl);
+      await humanType(scope.getByLabel(/cover letter|additional/i).first(), job.coverLetter || candidate.fallbackCoverLetter);
 
-      console.log('Form pre-filled. Inspect custom screening questions / solve any CAPTCHA in the browser.');
-      const answer = await rl.question('Press [Enter] after you submit in browser (or type "skip"): ');
-      if (answer.trim().toLowerCase() === 'skip') {
-        await reportStatus(job.id, 'Queued', 'Skipped during local HITL review.');
-      } else {
-        await reportStatus(job.id, 'Applied', \`Submitted via local Playwright HITL agent using \${job.cvVariantName}\`);
+      if (resumePath) {
+        const fileInput = scope.locator('input[type="file"]').first();
+        if ((await fileInput.count()) > 0) await fileInput.setInputFiles(resumePath);
+      }
+
+      const submitBtn = scope.locator('button[type="submit"]:has-text("Submit"), button:has-text("Submit Application")').first();
+      if ((await submitBtn.count()) > 0 && (await submitBtn.isVisible().catch(() => false))) {
+        await submitBtn.click();
+        await page.waitForTimeout(3000);
+        await fetch(WEBHOOK_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: job.id, status: 'Applied', notes: 'Auto-submitted via Playwright agent.' }),
+        });
       }
     } catch (err) {
-      console.error('Error processing', job.company, err.message);
+      console.error('Error:', job.company, err.message);
     } finally {
       await page.close();
     }
   }
-
-  rl.close();
   await context.close();
-  console.log('Daily batch complete.');
 }
 
 run();

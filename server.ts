@@ -1,11 +1,13 @@
 import "dotenv/config";
 import express from "express";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import nodemailer from "nodemailer";
 import {
+  analyzeJobMatch,
   classifyRegionCategory,
   detectRoleTrack,
   detectSeniority,
@@ -14,6 +16,7 @@ import {
   parseRecruiterEmail,
   parseWeWorkRemotelyRss,
 } from "./src/lib/atsEngine";
+import { classifyApplyCompatibility } from "./src/lib/mercorEngine";
 import {
   CURATED_REMOTE_FALLBACK_JOBS,
   INITIAL_WORKSPACE_STATE,
@@ -44,7 +47,22 @@ function ensureDbFile(): WorkspaceState {
   }
   try {
     const raw = fs.readFileSync(DB_FILE, "utf-8");
-    return JSON.parse(raw) as WorkspaceState;
+    const parsed = JSON.parse(raw) as WorkspaceState;
+    if (Array.isArray(parsed.applications)) {
+      let changed = false;
+      for (const app of parsed.applications) {
+        if (
+          app.autoApplyReady &&
+          !classifyApplyCompatibility(app.applyUrl, app.atsType)
+            .autoApplySupported
+        ) {
+          app.autoApplyReady = false;
+          changed = true;
+        }
+      }
+      if (changed) saveDbFile(parsed);
+    }
+    return parsed;
   } catch {
     fs.writeFileSync(
       DB_FILE,
@@ -307,19 +325,20 @@ async function discoverLiveJobs(
             item.minSalary && item.maxSalary
               ? `${item.currency || "$"}${item.minSalary.toLocaleString()}–${item.maxSalary.toLocaleString()}`
               : "Not disclosed";
+          const directAppUrl =
+            typeof item.applicationLink === "string" &&
+            /^https?:\/\//i.test(item.applicationLink)
+              ? item.applicationLink
+              : typeof item.guid === "string" && /^https?:\/\//i.test(item.guid)
+                ? item.guid
+                : "https://himalayas.app/jobs";
           aggregated.push({
             id: `himalayas-${item.guid || item.slug || Math.random().toString(36).slice(2, 8)}`,
             title,
             company: String(item.companyName || "Unknown"),
             source: "Himalayas",
-            atsType: detectAtsFromUrl(
-              String(item.applicationLink || item.guid || ""),
-            ),
-            url: String(
-              (String(item.guid || "").startsWith("http")
-                ? item.guid
-                : item.applicationLink) || "https://himalayas.app/jobs",
-            ),
+            atsType: detectAtsFromUrl(directAppUrl),
+            url: directAppUrl,
             location: locs,
             lagosFriendly: isLagosFriendlyLocation(locs, desc),
             visaSponsorship,
@@ -407,13 +426,18 @@ async function discoverLiveJobs(
             item.salary_min && item.salary_max
               ? `$${Number(item.salary_min).toLocaleString()}–$${Number(item.salary_max).toLocaleString()}`
               : "Not disclosed";
+          const remoteOkApplyUrl =
+            typeof item.apply_url === "string" &&
+            /^https?:\/\//i.test(item.apply_url)
+              ? item.apply_url
+              : String(item.url || "https://remoteok.com");
           aggregated.push({
             id: `remoteok-${item.id || item.slug}`,
             title,
             company: String(item.company || "Unknown"),
             source: "RemoteOK",
-            atsType: detectAtsFromUrl(String(item.apply_url || item.url || "")),
-            url: String(item.url || item.apply_url || "https://remoteok.com"),
+            atsType: detectAtsFromUrl(remoteOkApplyUrl),
+            url: remoteOkApplyUrl,
             location: loc,
             lagosFriendly: isLagosFriendlyLocation(loc, desc),
             visaSponsorship,
@@ -595,6 +619,8 @@ async function isJobUrlLive(url: string): Promise<boolean> {
 async function runJobAlertScan(onlyUnseen: boolean): Promise<{
   totalScanned: number;
   matches: RemoteJob[];
+  queuedAddedCount: number;
+  applications: TrackedApplication[];
   dispatch: {
     delivered: boolean;
     channel: NotificationEvent["channel"];
@@ -617,14 +643,23 @@ async function runJobAlertScan(onlyUnseen: boolean): Promise<{
         (!onlyUnseen || !seenUrls.has(j.url)),
     )
     .sort((a, b) => {
-      const score = (job: RemoteJob) =>
-        (job.seniority === "Junior" ? 3 : 0) +
-        (job.visaSponsorship ? 3 : 0) +
-        (job.track === "Full-Stack" ||
-        job.track === "Frontend" ||
-        job.track === "Backend"
-          ? 2
-          : 0);
+      const score = (job: RemoteJob) => {
+        const compat = classifyApplyCompatibility(job.url, job.atsType);
+        return (
+          (compat.mode === "Direct ATS Form"
+            ? 5
+            : compat.autoApplySupported
+              ? 2
+              : 0) +
+          (job.seniority === "Junior" ? 3 : 0) +
+          (job.visaSponsorship ? 3 : 0) +
+          (job.track === "Full-Stack" ||
+          job.track === "Frontend" ||
+          job.track === "Backend"
+            ? 2
+            : 0)
+        );
+      };
       return score(b) - score(a);
     });
 
@@ -641,6 +676,8 @@ async function runJobAlertScan(onlyUnseen: boolean): Promise<{
     return {
       totalScanned: cache.jobs.length,
       matches: [],
+      queuedAddedCount: 0,
+      applications: state.applications,
       dispatch: {
         delivered: false,
         channel: "In-App",
@@ -649,6 +686,60 @@ async function runJobAlertScan(onlyUnseen: boolean): Promise<{
       },
       notifications: state.notifications,
     };
+  }
+
+  const queuedAdded: TrackedApplication[] = [];
+  if (
+    state.notificationSettings.autoQueueMatches !== false &&
+    verifiedMatches.length > 0
+  ) {
+    const existingUrls = new Set(state.applications.map((a) => a.applyUrl));
+    const currentlyQueued = state.applications.filter(
+      (a) => a.status === "Queued",
+    ).length;
+    const dailyCap = state.profile.dailyAutoApplyLimit || 12;
+
+    for (const job of verifiedMatches) {
+      if (existingUrls.has(job.url)) continue;
+      if (currentlyQueued + queuedAdded.length >= dailyCap) break;
+
+      const matchingCv =
+        state.cvs.find((c) => c.track === job.track) ?? state.cvs[0];
+      const cvText = matchingCv
+        ? `${matchingCv.headline}\n${matchingCv.summary}\n${matchingCv.experience}\n${matchingCv.projects}`
+        : "";
+      const match = analyzeJobMatch(
+        cvText,
+        matchingCv?.skills ?? [],
+        `${job.title} ${job.description} ${job.tags.join(" ")}`,
+      );
+
+      const defaultLetter = `Dear ${job.company} Hiring Team,\n\nI am excited to apply for the ${job.title} role. As a Generalist Full-Stack Engineer experienced in React, TypeScript, Node.js/Express, PHP/Laravel, and relational databases (PostgreSQL, MySQL, SQLite, Supabase), I have delivered SaaS billing/user-management UIs at GMIND AI, built layered REST APIs in Quick Trends, and hardened production transactional systems with row-level locking and idempotency tests.\n\nBased in Lagos (UTC+1), I collaborate fluently across EMEA/US/UK async teams and ramp up rapidly on new stacks.\n\nBest regards,\n${state.profile.fullName}`;
+
+      const compat = classifyApplyCompatibility(job.url, job.atsType);
+      const appEntry: TrackedApplication = {
+        id: `app-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        jobTitle: job.title,
+        company: job.company,
+        platform: job.source,
+        atsType: job.atsType,
+        track: job.track,
+        status: "Queued",
+        cvVariantId: matchingCv?.id ?? "cv-fullstack",
+        cvVariantName: matchingCv?.name ?? "Generalist Full-Stack CV",
+        atsScore: match.score,
+        applyUrl: job.url,
+        salary: job.salary,
+        appliedAt: new Date().toISOString().slice(0, 10),
+        lastUpdated: new Date().toISOString().slice(0, 10),
+        coverLetter: defaultLetter,
+        notes: `Auto-queued (${compat.mode}) from ${job.source}. Run 'npm run agent' or click Run Auto-Apply to submit.`,
+        autoApplyReady: compat.autoApplySupported,
+      };
+      state.applications.unshift(appEntry);
+      queuedAdded.push(appEntry);
+      existingUrls.add(job.url);
+    }
   }
 
   const summaryLines =
@@ -661,10 +752,15 @@ async function runJobAlertScan(onlyUnseen: boolean): Promise<{
           "No active junior or visa-sponsorship listings matched in this cycle.",
         ];
 
+  const queueNote =
+    queuedAdded.length > 0
+      ? `\n\nAuto-queued ${queuedAdded.length} role(s) into RemoteOps — click "Run Auto-Apply" in your local dashboard (or run 'npm run agent') to fill & submit them.`
+      : "";
+
   const dispatch = await dispatchMultiChannelAlert(
     state,
     `[RemoteOps Job Alert] ${verifiedMatches.length} Live Remote / Relocation Roles`,
-    summaryLines.join("\n\n"),
+    `${summaryLines.join("\n\n")}${queueNote}`,
   );
 
   for (const m of verifiedMatches) {
@@ -677,7 +773,7 @@ async function runJobAlertScan(onlyUnseen: boolean): Promise<{
     timestamp: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC",
     channel: dispatch.channel,
     category: "Job Alert",
-    title: `Scanned ${cache.jobs.length} live jobs — ${verifiedMatches.length} verified Junior / Visa matches`,
+    title: `Scanned ${cache.jobs.length} live jobs — ${verifiedMatches.length} matches${queuedAdded.length > 0 ? ` (${queuedAdded.length} auto-queued)` : ""}`,
     detail: dispatch.message,
     delivered: true,
   });
@@ -686,6 +782,8 @@ async function runJobAlertScan(onlyUnseen: boolean): Promise<{
   return {
     totalScanned: cache.jobs.length,
     matches: verifiedMatches,
+    queuedAddedCount: queuedAdded.length,
+    applications: state.applications,
     dispatch,
     notifications: state.notifications,
   };
@@ -877,13 +975,15 @@ async function startServer() {
     }
   });
 
-  // Check & push instant alert for top verified Junior/Mid & Visa-Sponsorship matches
+  // Check & push instant alert for top verified Junior/Mid & Visa-Sponsorship matches (+ auto-queue)
   app.post("/api/jobs/notify-matches", async (_req, res) => {
     try {
       const result = await runJobAlertScan(false);
       res.json({
         ok: true,
         matches: result.matches,
+        queuedAddedCount: result.queuedAddedCount,
+        applications: result.applications,
         dispatch: result.dispatch,
         notifications: result.notifications,
       });
@@ -894,12 +994,167 @@ async function startServer() {
     }
   });
 
+  // Live queue consumed by scripts/auto-apply-agent.mjs
+  app.get("/api/automation/queue", (_req, res) => {
+    const state = ensureDbFile();
+    const defaultCv = state.cvs[0];
+    const queuedApps = state.applications
+      .filter(
+        (a) =>
+          a.status === "Queued" &&
+          a.autoApplyReady !== false &&
+          classifyApplyCompatibility(a.applyUrl, a.atsType).autoApplySupported,
+      )
+      .map((a) => ({
+        id: a.id,
+        title: a.jobTitle,
+        company: a.company,
+        atsType: a.atsType,
+        applyUrl: a.applyUrl,
+        cvVariantName: a.cvVariantName,
+        coverLetter: a.coverLetter || "",
+      }));
+
+    res.json({
+      ok: true,
+      dailyAutoApplyLimit: state.profile.dailyAutoApplyLimit || 12,
+      autoSubmitCleanForms:
+        state.notificationSettings.autoSubmitCleanForms !== false,
+      candidate: {
+        ...state.profile,
+        fallbackCoverLetter: defaultCv?.summary || "",
+      },
+      queuedApps,
+    });
+  });
+
+  let activeAgentRun: {
+    running: boolean;
+    startedAt: string | null;
+    lastExitCode: number | null;
+    logs: string[];
+  } = {
+    running: false,
+    startedAt: null,
+    lastExitCode: null,
+    logs: [],
+  };
+
+  app.get("/api/automation/status", (_req, res) => {
+    res.json(activeAgentRun);
+  });
+
+  // One-click run of local Playwright auto-apply batch from UI
+  app.post("/api/automation/run-agent", (req, res) => {
+    if (activeAgentRun.running) {
+      res.json({
+        ok: true,
+        alreadyRunning: true,
+        message: "Laptop Auto-Apply Agent is already running.",
+        status: activeAgentRun,
+      });
+      return;
+    }
+
+    const scriptPath = path.resolve(
+      process.cwd(),
+      "scripts/auto-apply-agent.mjs",
+    );
+    if (!fs.existsSync(scriptPath)) {
+      res.status(404).json({
+        error: "scripts/auto-apply-agent.mjs not found in workspace root.",
+      });
+      return;
+    }
+
+    const autoMode = req.body?.auto !== false;
+    const args = [scriptPath, autoMode ? "--auto" : "--hitl"];
+
+    activeAgentRun = {
+      running: true,
+      startedAt: new Date().toISOString(),
+      lastExitCode: null,
+      logs: [
+        `Starting local Playwright agent (${autoMode ? "auto-submit clean forms" : "HITL review"})...`,
+      ],
+    };
+
+    const child = spawn(process.execPath, args, {
+      cwd: process.cwd(),
+      env: { ...process.env, REMOTEOPS_URL: `http://localhost:${PORT}` },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+    const appendLog = (chunk: Buffer) => {
+      const lines = chunk
+        .toString("utf-8")
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      activeAgentRun.logs = [...activeAgentRun.logs, ...lines].slice(-25);
+    };
+
+    child.stdout?.on("data", appendLog);
+    child.stderr?.on("data", appendLog);
+    child.on("close", (code) => {
+      activeAgentRun.running = false;
+      activeAgentRun.lastExitCode = code;
+      activeAgentRun.logs = [
+        ...activeAgentRun.logs,
+        `Agent finished (exit code ${code ?? 0}).`,
+      ].slice(-25);
+    });
+    child.on("error", (err) => {
+      activeAgentRun.running = false;
+      activeAgentRun.lastExitCode = 1;
+      activeAgentRun.logs = [
+        ...activeAgentRun.logs,
+        `Failed to start: ${err.message}`,
+      ].slice(-25);
+    });
+
+    res.json({
+      ok: true,
+      message:
+        "Local Auto-Apply batch launched! Watch the browser window or check logs below.",
+      status: activeAgentRun,
+    });
+  });
+
+  // Concise truthful answer generator for custom form textareas
+  app.post("/api/ai/answer-field", async (req, res) => {
+    const {
+      jobTitle = "Software Engineer",
+      company = "Company",
+      question = "",
+    } = req.body || {};
+    const state = ensureDbFile();
+    const fallback = `I am a Generalist Full-Stack Engineer (${state.profile.location}) experienced building React, TypeScript, Node.js/Express, and PHP/Laravel web apps—including SaaS billing UIs at GMIND AI, layered APIs in Quick Trends, and transactional SQL locking workflows at Accredit Interactive. I collaborate well asynchronously and learn new stacks rapidly on the job.`;
+
+    const ai = getGeminiClient();
+    if (!ai || !question) {
+      res.json({ ok: true, answer: fallback });
+      return;
+    }
+
+    try {
+      const response = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: `Write a crisp 2-3 sentence first-person answer from Olugbemi Moses (React, TypeScript, Node/Express, PHP/Laravel, MySQL/SQLite/Supabase; GMIND AI SaaS billing UIs, Quick Trends layered Node architecture, Healthcare ERP, Accredit Interactive transactional SQL locking & idempotency tests; Lagos WAT UTC+1) applying to ${jobTitle} at ${company}. Question: "${question}". Return ONLY the answer text.`,
+      });
+      res.json({ ok: true, answer: (response.text || fallback).trim() });
+    } catch {
+      res.json({ ok: true, answer: fallback });
+    }
+  });
+
   // Webhook called by local Playwright HITL script
   app.post("/api/applications/webhook", async (req, res) => {
-    const { id, status, notes } = req.body as {
+    const { id, status, notes, appliedUrl } = req.body as {
       id?: string;
       status?: ApplicationStatus;
       notes?: string;
+      appliedUrl?: string;
     };
     if (!id || !status) {
       res.status(400).json({ error: "Missing application id or status." });
@@ -914,9 +1169,8 @@ async function startServer() {
 
     target.status = status;
     target.lastUpdated = new Date().toISOString().slice(0, 10);
-    if (notes) {
-      target.notes = notes;
-    }
+    if (notes) target.notes = notes;
+    if (appliedUrl) target.applyUrl = appliedUrl;
 
     const notifTitle = `Automation Update: ${target.jobTitle} @ ${target.company} -> ${status}`;
     const dispatch = await dispatchMultiChannelAlert(
@@ -1216,6 +1470,75 @@ Grade technical clarity, STAR structure, backend transaction/architecture reason
       res
         .status(500)
         .json({ error: err?.message || "Interview coach request failed." });
+    }
+  });
+
+  // Server-side Mercor CV Guide Prompts (1-6) powered by @google/genai
+  app.post("/api/ai/mercor-guide", async (req, res) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error:
+          "GEMINI_API_KEY is not configured in Settings > Secrets (or .env locally). Use the instant offline Mercor Ready-Check and Clean Markdown CV Builder below.",
+      });
+      return;
+    }
+
+    const {
+      promptMode = "prompt1",
+      cvText = "",
+      roleDescription = "",
+      skillToCheck = "",
+      extraContext = "",
+    } = req.body || {};
+    if (!cvText.trim()) {
+      res.status(400).json({ error: "CV text is required." });
+      return;
+    }
+
+    const instructionsByMode: Record<string, string> = {
+      prompt1: `Run Prompt 1 (Mercor General Improvement):
+1. Identify the candidate's 2-3 strongest areas of expertise and how clearly the CV shows them.
+2. Rewrite the summary in 4 simple, clear sentences naming those top areas in the first 2 lines.
+3. Group Skills cleanly: Subject Expertise, Backend & Data Tools, Frontend Tools, AI & Testing Workflow.
+4. List every vague line and ask exact factual clarifying questions before rewriting them.
+5. NEVER invent skills, tools, numbers, or jobs.`,
+      prompt2: `Run Prompt 2 (Match CV to Specific Mercor Role/Project):
+Compare CV against target role description: "${roleDescription}".
+1. List skills/keywords already shown clearly.
+2. List skills shown weakly with honest wording upgrades using ONLY real experience.
+3. List missing requirements the candidate must NOT claim.
+4. Rewrite summary + top 5 bullets to fit honestly without inventing anything.`,
+      prompt3: `Run Prompt 3 (Turn Vague Bullets Into Proof):
+Given CV text and user's true metrics notes ("${extraContext}"), rewrite bullets in format: Action + What + Tool + Result. Use ONLY real numbers provided—where no number was provided, ask 1 crisp question instead of guessing a number.`,
+      prompt4: `Run Prompt 4 (Honest Skill Add Check for "${skillToCheck}"):
+Based on CV and target role "${roleDescription}", assess honestly whether "${skillToCheck}" can be listed accurately using humble phrasing ("basic knowledge of", "familiar with", "used in a project"), where it fits, OR what quick mini-project to complete first—plus 1 verification question a Mercor screener would ask.`,
+      prompt5: `Run Prompt 5 (Sceptical Reviewer Honesty Check):
+Inspect every testable technical claim, tool, or result on the CV. For each claim, write the tough follow-up interview/assessment question a Mercor screener or AI interviewer will ask, and flag any phrasing that sounds exaggerated.`,
+      prompt6: `Run Prompt 6 (ATS & Reviewer Formatting Check):
+Audit headings (Summary, Skills, Experience, Projects, Education), single-column flow, date consistency (flagging e.g. future/present typos), clarity, and zero-private-data compliance. List exact issues + fixes.`,
+    };
+
+    try {
+      const response = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: `${instructionsByMode[promptMode] || instructionsByMode.prompt1}
+
+STRICT GOLDEN RULES:
+- Never fabricate employers, metrics, certifications, or frameworks.
+- Keep output crisp, structured with clear markdown headings and bullet points.
+
+CANDIDATE CV:
+${String(cvText).slice(0, 7000)}`,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+        },
+      });
+      res.json({ ok: true, output: (response.text || "").trim() });
+    } catch (err: any) {
+      res
+        .status(500)
+        .json({ error: err?.message || "Mercor Guide analysis failed." });
     }
   });
 

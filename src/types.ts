@@ -1,24 +1,25 @@
-export type RoleTrack = 'Frontend' | 'Backend' | 'Full-Stack' | 'AI Training';
+export type RoleTrack = "Frontend" | "Backend" | "Full-Stack" | "AI Training";
 
-export type SeniorityLevel = 'Junior' | 'Mid-Level';
+export type SeniorityLevel = "Junior" | "Mid-Level";
 
 export type RegionCategory =
-  | 'Global Remote'
-  | 'Europe & Visa Relocation'
-  | 'UK / US Remote'
-  | 'Nigeria & Africa';
+  | "Global Remote"
+  | "Europe & Visa Relocation"
+  | "UK / US Remote"
+  | "Nigeria & Africa";
 
 export type ApplicationStatus =
-  | 'Queued'
-  | 'Applied'
-  | 'Assessment'
-  | 'Interview'
-  | 'Offer'
-  | 'Rejected';
+  | "Queued"
+  | "Applied"
+  | "Assessment"
+  | "Interview"
+  | "Offer"
+  | "Rejected";
 
 export interface CandidateProfile {
   fullName: string;
   email: string;
+  phone?: string;
   location: string;
   timezone: string;
   githubUrl: string;
@@ -49,16 +50,22 @@ export interface RemoteJob {
   title: string;
   company: string;
   source:
-    | 'Remotive'
-    | 'Arbeitnow'
-    | 'Himalayas'
-    | 'RemoteOK'
-    | 'Jobicy'
-    | 'WeWorkRemotely'
-    | 'Mercor'
-    | 'Alignerr'
-    | 'Manual';
-  atsType: 'Greenhouse' | 'Lever' | 'Ashby' | 'Workday' | 'Direct' | 'AI Platform';
+    | "Remotive"
+    | "Arbeitnow"
+    | "Himalayas"
+    | "RemoteOK"
+    | "Jobicy"
+    | "WeWorkRemotely"
+    | "Mercor"
+    | "Alignerr"
+    | "Manual";
+  atsType:
+    | "Greenhouse"
+    | "Lever"
+    | "Ashby"
+    | "Workday"
+    | "Direct"
+    | "AI Platform";
   url: string;
   location: string;
   lagosFriendly: boolean;
@@ -95,8 +102,20 @@ export interface TrackedApplication {
 export interface NotificationEvent {
   id: string;
   timestamp: string;
-  channel: 'In-App' | 'Email (SMTP)' | 'Telegram' | 'WhatsApp (CallMeBot)' | 'Webhook' | 'Apps Script';
-  category: 'Status Change' | 'Recruiter Reply' | 'Assessment' | 'Automation' | 'Job Alert' | 'System';
+  channel:
+    | "In-App"
+    | "Email (SMTP)"
+    | "Telegram"
+    | "WhatsApp (CallMeBot)"
+    | "Webhook"
+    | "Apps Script";
+  category:
+    | "Status Change"
+    | "Recruiter Reply"
+    | "Assessment"
+    | "Automation"
+    | "Job Alert"
+    | "System";
   title: string;
   detail: string;
   delivered: boolean;
@@ -116,6 +135,8 @@ export interface NotificationSettings {
   notifyOnApplied: boolean;
   notifyOnRejection: boolean;
   notifyOnNewHighMatchJob: boolean;
+  autoQueueMatches?: boolean;
+  autoSubmitCleanForms?: boolean;
 }
 
 export interface WorkspaceState {
@@ -131,7 +152,7 @@ export interface KeywordAnalysisResult {
   matchedKeywords: string[];
   missingKeywords: string[];
   detectedTrack: RoleTrack;
-  detectedSeniority: SeniorityLevel | 'Senior / Unspecified';
+  detectedSeniority: SeniorityLevel | "Senior / Unspecified";
   suggestions: string[];
 }
 

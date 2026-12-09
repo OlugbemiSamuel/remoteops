@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Bell,
   Check,
@@ -7,6 +7,7 @@ import {
   GitBranch,
   Laptop,
   Mail,
+  Play,
   Save,
 } from "lucide-react";
 import {
@@ -34,6 +35,7 @@ interface AutomationHubViewProps {
     settings: NotificationSettings,
   ) => void;
   onNotificationsUpdated: (notifications: NotificationEvent[]) => void;
+  onRefreshWorkspace?: () => void;
 }
 
 type ScriptTab =
@@ -41,6 +43,13 @@ type ScriptTab =
   | "apps-script"
   | "job-watcher"
   | "github-actions";
+
+interface AgentStatus {
+  running: boolean;
+  startedAt: string | null;
+  lastExitCode: number | null;
+  logs: string[];
+}
 
 export function AutomationHubView({
   profile,
@@ -50,6 +59,7 @@ export function AutomationHubView({
   notifications,
   onSaveSettings,
   onNotificationsUpdated,
+  onRefreshWorkspace,
 }: AutomationHubViewProps) {
   const [formProfile, setFormProfile] = useState<CandidateProfile>(profile);
   const [formSettings, setFormSettings] =
@@ -60,6 +70,13 @@ export function AutomationHubView({
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [testStatus, setTestStatus] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
+  const [agentStatus, setAgentStatus] = useState<AgentStatus>({
+    running: false,
+    startedAt: null,
+    lastExitCode: null,
+    logs: [],
+  });
+  const [agentMessage, setAgentMessage] = useState<string | null>(null);
 
   const origin =
     typeof window !== "undefined"
@@ -160,6 +177,51 @@ export function AutomationHubView({
       setTestStatus(err.message || "Unable to test notification.");
     } finally {
       setTesting(false);
+    }
+  };
+
+  useEffect(() => {
+    fetch("/api/automation/status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: AgentStatus | null) => {
+        if (data) setAgentStatus(data);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!agentStatus.running) return;
+    const timer = setInterval(() => {
+      fetch("/api/automation/status")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: AgentStatus | null) => {
+          if (data) {
+            setAgentStatus(data);
+            if (!data.running) {
+              onRefreshWorkspace?.();
+            }
+          }
+        })
+        .catch(() => {});
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [agentStatus.running, onRefreshWorkspace]);
+
+  const handleRunAutoApplyNow = async (autoSubmit: boolean) => {
+    setAgentMessage(null);
+    try {
+      const res = await fetch("/api/automation/run-agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ auto: autoSubmit }),
+      });
+      const data = await res.json();
+      if (!res.ok)
+        throw new Error(data.error || "Could not start laptop agent.");
+      setAgentMessage(data.message);
+      if (data.status) setAgentStatus(data.status);
+    } catch (err: any) {
+      setAgentMessage(err?.message || "Unable to launch local agent.");
     }
   };
 
@@ -476,6 +538,32 @@ export function AutomationHubView({
               />
               Rejection Updates
             </label>
+            <label className="inline-flex items-center gap-2 font-medium text-blue-800">
+              <input
+                type="checkbox"
+                checked={formSettings.autoQueueMatches !== false}
+                onChange={(e) =>
+                  setFormSettings({
+                    ...formSettings,
+                    autoQueueMatches: e.target.checked,
+                  })
+                }
+              />
+              Auto-Queue Matching Jobs
+            </label>
+            <label className="inline-flex items-center gap-2 font-medium text-emerald-800">
+              <input
+                type="checkbox"
+                checked={formSettings.autoSubmitCleanForms !== false}
+                onChange={(e) =>
+                  setFormSettings({
+                    ...formSettings,
+                    autoSubmitCleanForms: e.target.checked,
+                  })
+                }
+              />
+              Auto-Submit Clean Forms
+            </label>
           </div>
 
           <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
@@ -594,21 +682,64 @@ export function AutomationHubView({
         </div>
 
         {activeScriptTab === "playwright" && (
-          <p className="text-xs text-slate-600 break-words">
-            Put a copy of your PDF CV named{" "}
-            <code className="font-mono text-slate-800">resume.pdf</code> inside
-            your <code className="font-mono text-slate-800">remoteops</code>{" "}
-            folder alongside{" "}
-            <code className="font-mono text-slate-800">
-              auto-apply-agent.mjs
-            </code>
-            , then run:{" "}
-            <code className="font-mono text-slate-800 break-all">
-              npm install --no-save playwright &amp;&amp; npx playwright install
-              chromium &amp;&amp; node auto-apply-agent.mjs
-            </code>
-            . Pauses before Submit so you stay in control.
-          </p>
+          <div className="space-y-3 rounded-lg border border-emerald-200 bg-emerald-50/70 p-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="text-xs text-slate-700 space-y-1">
+                <p className="font-semibold text-slate-900">
+                  Hands-Free Laptop Auto-Apply ({queuedApps.length} queued
+                  ready)
+                </p>
+                <p>
+                  Auto-opens job links, follows Apply buttons to
+                  Greenhouse/Lever/Ashby forms, attaches{" "}
+                  <code className="font-mono text-slate-900">resume.pdf</code>,
+                  answers questions from your CV, and auto-submits clean forms
+                  (only pausing on CAPTCHA/logins).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleRunAutoApplyNow(true)}
+                disabled={agentStatus.running || queuedApps.length === 0}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap self-start sm:self-auto"
+              >
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                {agentStatus.running
+                  ? "Agent Running..."
+                  : `Run Auto-Apply Now (${queuedApps.length})`}
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 break-words">
+              First-time setup in your{" "}
+              <code className="font-mono text-slate-800">remoteops</code>{" "}
+              terminal:{" "}
+              <code className="font-mono text-slate-800 break-all">
+                npm install --no-save playwright &amp;&amp; npx playwright
+                install chromium
+              </code>
+              . To leave hands-free watch mode running every 15 mins on your
+              laptop, run:{" "}
+              <code className="font-mono text-slate-900">
+                npm run agent:watch
+              </code>
+              .
+            </p>
+
+            {agentMessage && (
+              <p className="text-xs font-medium text-emerald-900">
+                {agentMessage}
+              </p>
+            )}
+
+            {agentStatus.logs.length > 0 && (
+              <div className="rounded-md border border-slate-200 bg-white p-2.5 font-mono text-xs text-slate-700 space-y-0.5 max-h-32 overflow-auto">
+                {agentStatus.logs.map((line, i) => (
+                  <p key={i}>{line}</p>
+                ))}
+              </div>
+            )}
+          </div>
         )}
         {activeScriptTab === "apps-script" && (
           <p className="text-xs text-slate-600">
