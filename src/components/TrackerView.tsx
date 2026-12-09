@@ -1,6 +1,19 @@
-import { useMemo, useState } from 'react';
-import { Download, ExternalLink, Mail, Plus, Search, Trash2 } from 'lucide-react';
-import { ApplicationStatus, CVVariant, EmailParseResult, RoleTrack, TrackedApplication } from '../types';
+import { useMemo, useState } from "react";
+import {
+  Download,
+  ExternalLink,
+  Mail,
+  Plus,
+  Search,
+  Trash2,
+} from "lucide-react";
+import {
+  ApplicationStatus,
+  CVVariant,
+  EmailParseResult,
+  RoleTrack,
+  TrackedApplication,
+} from "../types";
 
 interface TrackerViewProps {
   applications: TrackedApplication[];
@@ -16,21 +29,21 @@ interface TrackerViewProps {
 }
 
 const STATUS_OPTIONS: ApplicationStatus[] = [
-  'Queued',
-  'Applied',
-  'Assessment',
-  'Interview',
-  'Offer',
-  'Rejected',
+  "Queued",
+  "Applied",
+  "Assessment",
+  "Interview",
+  "Offer",
+  "Rejected",
 ];
 
 const STATUS_STYLE: Record<ApplicationStatus, string> = {
-  Queued: 'text-slate-700',
-  Applied: 'text-blue-700',
-  Assessment: 'text-amber-700',
-  Interview: 'text-emerald-700 font-semibold',
-  Offer: 'text-emerald-800 font-semibold',
-  Rejected: 'text-rose-700',
+  Queued: "text-slate-700",
+  Applied: "text-blue-700",
+  Assessment: "text-amber-700",
+  Interview: "text-emerald-700 font-semibold",
+  Offer: "text-emerald-800 font-semibold",
+  Rejected: "text-rose-700",
 };
 
 export function TrackerView({
@@ -41,39 +54,43 @@ export function TrackerView({
   onAddApplication,
   onEmailIngested,
 }: TrackerViewProps) {
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<ApplicationStatus | 'All'>('All');
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<ApplicationStatus | "All">(
+    "All",
+  );
   const [showAddForm, setShowAddForm] = useState(false);
 
   // Manual Add Form State
-  const [newTitle, setNewTitle] = useState('');
-  const [newCompany, setNewCompany] = useState('');
-  const [newPlatform, setNewPlatform] = useState('Direct');
-  const [newTrack, setNewTrack] = useState<RoleTrack>('Full-Stack');
-  const [newUrl, setNewUrl] = useState('');
-  const [newCvId, setNewCvId] = useState(cvs[0]?.id ?? '');
+  const [newTitle, setNewTitle] = useState("");
+  const [newCompany, setNewCompany] = useState("");
+  const [newPlatform, setNewPlatform] = useState("Direct");
+  const [newTrack, setNewTrack] = useState<RoleTrack>("Full-Stack");
+  const [newUrl, setNewUrl] = useState("");
+  const [newCvId, setNewCvId] = useState(cvs[0]?.id ?? "");
   const [formError, setFormError] = useState<string | null>(null);
 
   // Email Ingest / Parser State
-  const [emailSubject, setEmailSubject] = useState('');
-  const [emailSender, setEmailSender] = useState('');
-  const [emailBody, setEmailBody] = useState('');
+  const [emailSubject, setEmailSubject] = useState("");
+  const [emailSender, setEmailSender] = useState("");
+  const [emailBody, setEmailBody] = useState("");
   const [parseLoading, setParseLoading] = useState(false);
   const [parseFeedback, setParseFeedback] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return applications.filter((app) => {
-      if (statusFilter !== 'All' && app.status !== statusFilter) return false;
+      if (statusFilter !== "All" && app.status !== statusFilter) return false;
       if (!q) return true;
-      return `${app.jobTitle} ${app.company} ${app.platform} ${app.track}`.toLowerCase().includes(q);
+      return `${app.jobTitle} ${app.company} ${app.platform} ${app.track}`
+        .toLowerCase()
+        .includes(q);
     });
   }, [applications, search, statusFilter]);
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim() || !newCompany.trim()) {
-      setFormError('Job title and company name are required.');
+      setFormError("Job title and company name are required.");
       return;
     }
     setFormError(null);
@@ -82,28 +99,38 @@ export function TrackerView({
       id: `app-${Date.now()}`,
       jobTitle: newTitle.trim(),
       company: newCompany.trim(),
-      platform: newPlatform.trim() || 'Direct',
-      atsType: newPlatform.trim() || 'Direct',
+      platform: newPlatform.trim() || "Direct",
+      atsType: newPlatform.trim() || "Direct",
       track: newTrack,
-      status: 'Queued',
-      cvVariantId: chosenCv?.id ?? 'cv-fullstack',
-      cvVariantName: chosenCv?.name ?? 'Default CV',
+      status: "Queued",
+      cvVariantId: chosenCv?.id ?? "cv-fullstack",
+      cvVariantName: chosenCv?.name ?? "Default CV",
       atsScore: 80,
-      applyUrl: newUrl.trim() || 'https://remotive.com',
-      salary: 'Not disclosed',
+      applyUrl: newUrl.trim() || "https://remotive.com",
+      salary: "Not disclosed",
       appliedAt: new Date().toISOString().slice(0, 10),
       lastUpdated: new Date().toISOString().slice(0, 10),
-      notes: 'Added manually to queue.',
+      notes: "Added manually to queue.",
       autoApplyReady: true,
     });
-    setNewTitle('');
-    setNewCompany('');
-    setNewUrl('');
+    setNewTitle("");
+    setNewCompany("");
+    setNewUrl("");
     setShowAddForm(false);
   };
 
   const handleExportCsv = () => {
-    const headers = ['Job Title', 'Company', 'Platform', 'Track', 'Status', 'CV Used', 'ATS Score', 'Applied At', 'URL'];
+    const headers = [
+      "Job Title",
+      "Company",
+      "Platform",
+      "Track",
+      "Status",
+      "CV Used",
+      "ATS Score",
+      "Applied At",
+      "URL",
+    ];
     const rows = applications.map((a) => [
       a.jobTitle,
       a.company,
@@ -116,11 +143,13 @@ export function TrackerView({
       a.applyUrl,
     ]);
     const csv = [headers, ...rows]
-      .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
-      .join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+      .map((r) =>
+        r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(","),
+      )
+      .join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
+    const a = document.createElement("a");
     a.href = url;
     a.download = `remoteops-applications-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
@@ -130,15 +159,15 @@ export function TrackerView({
   const handleParseEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!emailSubject.trim() && !emailBody.trim()) {
-      setParseFeedback('Enter an email subject or body first.');
+      setParseFeedback("Enter an email subject or body first.");
       return;
     }
     setParseLoading(true);
     setParseFeedback(null);
     try {
-      const res = await fetch('/api/emails/ingest', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const res = await fetch("/api/emails/ingest", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           subject: emailSubject,
           sender: emailSender,
@@ -146,16 +175,16 @@ export function TrackerView({
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to parse email.');
+      if (!res.ok) throw new Error(data.error || "Failed to parse email.");
       onEmailIngested(data);
       setParseFeedback(
-        `Detected "${data.parsed.detectedStatus}" (${data.parsed.confidence}% confidence) for ${data.parsed.matchedCompany} via ${data.parsed.matchedPlatform}. ${data.dispatch?.message ?? ''}`
+        `Detected "${data.parsed.detectedStatus}" (${data.parsed.confidence}% confidence) for ${data.parsed.matchedCompany} via ${data.parsed.matchedPlatform}. ${data.dispatch?.message ?? ""}`,
       );
-      setEmailSubject('');
-      setEmailSender('');
-      setEmailBody('');
+      setEmailSubject("");
+      setEmailSender("");
+      setEmailBody("");
     } catch (err: any) {
-      setParseFeedback(err.message || 'Email parse failed.');
+      setParseFeedback(err.message || "Email parse failed.");
     } finally {
       setParseLoading(false);
     }
@@ -187,14 +216,19 @@ export function TrackerView({
             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 whitespace-nowrap"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
-            {showAddForm ? 'Close Form' : 'Log Application'}
+            {showAddForm ? "Close Form" : "Log Application"}
           </button>
         </div>
       </div>
 
       {showAddForm && (
-        <form onSubmit={handleManualSubmit} className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
-          <h2 className="text-sm font-semibold text-slate-900">Add Role to Application Queue</h2>
+        <form
+          onSubmit={handleManualSubmit}
+          className="rounded-xl border border-slate-200 bg-white p-5 space-y-4"
+        >
+          <h2 className="text-sm font-semibold text-slate-900">
+            Add Role to Application Queue
+          </h2>
           {formError && (
             <p role="alert" className="text-xs font-medium text-rose-700">
               {formError}
@@ -202,7 +236,10 @@ export function TrackerView({
           )}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
-              <label htmlFor="manual-title" className="block text-xs font-medium text-slate-700">
+              <label
+                htmlFor="manual-title"
+                className="block text-xs font-medium text-slate-700"
+              >
                 Job Title
               </label>
               <input
@@ -215,7 +252,10 @@ export function TrackerView({
               />
             </div>
             <div>
-              <label htmlFor="manual-company" className="block text-xs font-medium text-slate-700">
+              <label
+                htmlFor="manual-company"
+                className="block text-xs font-medium text-slate-700"
+              >
                 Company
               </label>
               <input
@@ -228,7 +268,10 @@ export function TrackerView({
               />
             </div>
             <div>
-              <label htmlFor="manual-platform" className="block text-xs font-medium text-slate-700">
+              <label
+                htmlFor="manual-platform"
+                className="block text-xs font-medium text-slate-700"
+              >
                 Platform / ATS
               </label>
               <input
@@ -241,7 +284,10 @@ export function TrackerView({
               />
             </div>
             <div>
-              <label htmlFor="manual-track" className="block text-xs font-medium text-slate-700">
+              <label
+                htmlFor="manual-track"
+                className="block text-xs font-medium text-slate-700"
+              >
                 Role Track
               </label>
               <select
@@ -257,7 +303,10 @@ export function TrackerView({
               </select>
             </div>
             <div>
-              <label htmlFor="manual-cv" className="block text-xs font-medium text-slate-700">
+              <label
+                htmlFor="manual-cv"
+                className="block text-xs font-medium text-slate-700"
+              >
                 Assigned CV
               </label>
               <select
@@ -274,7 +323,10 @@ export function TrackerView({
               </select>
             </div>
             <div>
-              <label htmlFor="manual-url" className="block text-xs font-medium text-slate-700">
+              <label
+                htmlFor="manual-url"
+                className="block text-xs font-medium text-slate-700"
+              >
                 Application URL
               </label>
               <input
@@ -299,41 +351,57 @@ export function TrackerView({
       )}
 
       {/* Filter Toolbar */}
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 md:flex-row md:items-center md:justify-between">
-        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
-          {(['All', ...STATUS_OPTIONS] as const).map((status) => (
-            <button
-              key={status}
-              type="button"
-              onClick={() => setStatusFilter(status)}
-              className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                statusFilter === status
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {status}
-            </button>
-          ))}
-        </div>
+      <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
+            {(["All", ...STATUS_OPTIONS] as const).map((status) => (
+              <button
+                key={status}
+                type="button"
+                onClick={() => setStatusFilter(status)}
+                className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  statusFilter === status
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {status}
+              </button>
+            ))}
+          </div>
 
-        <label className="relative flex items-center">
-          <Search className="pointer-events-none absolute left-3 h-4 w-4 text-slate-400" aria-hidden="true" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter company, role, platform..."
-            aria-label="Filter tracked applications"
-            className="w-64 rounded-lg border border-slate-300 bg-white py-1.5 pl-9 pr-3 text-sm focus:border-blue-600 focus:outline-none"
-          />
-        </label>
+          <label className="relative flex items-center">
+            <Search
+              className="pointer-events-none absolute left-3 h-4 w-4 text-slate-400"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Filter company, role, platform..."
+              aria-label="Filter tracked applications"
+              className="w-64 rounded-lg border border-slate-300 bg-white py-1.5 pl-9 pr-3 text-sm focus:border-blue-600 focus:outline-none"
+            />
+          </label>
+        </div>
+        <p className="text-xs text-slate-500">
+          <strong className="text-slate-700">Queued</strong> = saved to apply
+          (auto-filled by Playwright) ·{" "}
+          <strong className="text-slate-700">Applied</strong> = submitted ·{" "}
+          <strong className="text-slate-700">Assessment</strong> = coding test /
+          Mercor round · <strong className="text-slate-700">Interview</strong> =
+          recruiter invited you to speak
+        </p>
       </div>
 
       {/* High-Density Applications Data Table */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm" data-testid="tracker-table">
+          <table
+            className="w-full text-left text-sm"
+            data-testid="tracker-table"
+          >
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
                 <th className="py-3 pl-5 pr-3">Role & Company</th>
@@ -352,7 +420,7 @@ export function TrackerView({
                     <p className="font-medium text-slate-900">{app.jobTitle}</p>
                     <p className="mt-0.5 text-xs text-slate-500">
                       {app.company} · {app.track}
-                      {app.salary ? ` · ${app.salary}` : ''}
+                      {app.salary ? ` · ${app.salary}` : ""}
                     </p>
                   </td>
                   <td className="py-3.5 px-3 text-xs text-slate-600">
@@ -368,7 +436,12 @@ export function TrackerView({
                     <select
                       aria-label={`Status for ${app.jobTitle} at ${app.company}`}
                       value={app.status}
-                      onChange={(e) => onUpdateStatus(app.id, e.target.value as ApplicationStatus)}
+                      onChange={(e) =>
+                        onUpdateStatus(
+                          app.id,
+                          e.target.value as ApplicationStatus,
+                        )
+                      }
                       className={`rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs focus:border-blue-600 focus:outline-none ${STATUS_STYLE[app.status]}`}
                     >
                       {STATUS_OPTIONS.map((opt) => (
@@ -406,7 +479,10 @@ export function TrackerView({
               ))}
               {filtered.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-xs text-slate-500">
+                  <td
+                    colSpan={7}
+                    className="py-8 text-center text-xs text-slate-500"
+                  >
                     No applications match the active filter.
                   </td>
                 </tr>
@@ -417,7 +493,10 @@ export function TrackerView({
       </div>
 
       {/* Smart Recruiter Email Parser */}
-      <form onSubmit={handleParseEmail} className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+      <form
+        onSubmit={handleParseEmail}
+        className="rounded-xl border border-slate-200 bg-white p-6 space-y-4"
+      >
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
@@ -425,16 +504,19 @@ export function TrackerView({
               Recruiter Email Status Parser (Live Sync)
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Paste any recruiter update here—or let the free Google Apps Script send emails directly to this endpoint every 15 minutes.
+              Paste any recruiter update here—or let the free Google Apps Script
+              send emails directly to this endpoint every 15 minutes.
             </p>
           </div>
           <button
             type="button"
             onClick={() => {
-              setEmailSubject('Interview invitation — Junior Backend Developer at Finch EMEA');
-              setEmailSender('recruiting@finchemea.io');
+              setEmailSubject(
+                "Interview invitation — Junior Backend Developer at Finch EMEA",
+              );
+              setEmailSender("recruiting@finchemea.io");
               setEmailBody(
-                'Hi Moses, we reviewed your application on Lever and would love to schedule a technical interview via Calendly this week.'
+                "Hi Moses, we reviewed your application on Lever and would love to schedule a technical interview via Calendly this week.",
               );
             }}
             className="text-xs font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap self-start sm:self-auto"
@@ -445,7 +527,10 @@ export function TrackerView({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label htmlFor="email-subject" className="block text-xs font-medium text-slate-700">
+            <label
+              htmlFor="email-subject"
+              className="block text-xs font-medium text-slate-700"
+            >
               Email Subject
             </label>
             <input
@@ -458,7 +543,10 @@ export function TrackerView({
             />
           </div>
           <div>
-            <label htmlFor="email-sender" className="block text-xs font-medium text-slate-700">
+            <label
+              htmlFor="email-sender"
+              className="block text-xs font-medium text-slate-700"
+            >
               Sender Email
             </label>
             <input
@@ -473,7 +561,10 @@ export function TrackerView({
         </div>
 
         <div>
-          <label htmlFor="email-body" className="block text-xs font-medium text-slate-700">
+          <label
+            htmlFor="email-body"
+            className="block text-xs font-medium text-slate-700"
+          >
             Email Snippet / Body
           </label>
           <textarea
@@ -488,10 +579,13 @@ export function TrackerView({
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           {parseFeedback ? (
-            <p className="text-xs font-medium text-emerald-700">{parseFeedback}</p>
+            <p className="text-xs font-medium text-emerald-700">
+              {parseFeedback}
+            </p>
           ) : (
             <span className="text-xs text-slate-500">
-              Automatically updates matching tracker row and records notification log.
+              Automatically updates matching tracker row and records
+              notification log.
             </span>
           )}
           <button
@@ -499,7 +593,7 @@ export function TrackerView({
             disabled={parseLoading}
             className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
           >
-            {parseLoading ? 'Parsing...' : 'Parse & Sync Status'}
+            {parseLoading ? "Parsing..." : "Parse & Sync Status"}
           </button>
         </div>
       </form>

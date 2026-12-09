@@ -385,8 +385,8 @@ export function AutomationHubView({
               htmlFor="linkedin-rss-url"
               className="block text-xs font-medium text-slate-700"
             >
-              LinkedIn Public Search RSS Feed URL (Zero-Ban via RSS.app — No
-              Password Needed)
+              LinkedIn Public Search RSS Feed URL (Optional — Leave Blank If Not
+              Using)
             </label>
             <input
               id="linkedin-rss-url"
@@ -398,9 +398,16 @@ export function AutomationHubView({
                   linkedinRssFeedUrl: e.target.value,
                 })
               }
-              placeholder="https://rss.app/feeds/your-public-linkedin-job-search.xml"
+              placeholder="Optional: paste https://rss.app/feeds/....xml (the 6 built-in feeds already work without this)"
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-blue-600 focus:outline-none"
             />
+            <p className="mt-1 text-xs text-slate-500">
+              Optional: copy any public LinkedIn job search link from{" "}
+              <strong className="text-slate-700">Live Jobs</strong>, paste it
+              into <strong className="text-slate-700">rss.app</strong> (free RSS
+              generator—no LinkedIn login or key needed), and paste the XML link
+              here.
+            </p>
           </div>
 
           <div className="grid grid-cols-2 gap-2 pt-1 text-xs text-slate-700">
