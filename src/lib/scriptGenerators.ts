@@ -1,20 +1,22 @@
-import { CandidateProfile, CVVariant, TrackedApplication } from '../types';
+import { CandidateProfile, CVVariant, TrackedApplication } from "../types";
 
 export function generatePlaywrightAgentScript(
   profile: CandidateProfile,
   cvs: CVVariant[],
   queuedApps: TrackedApplication[],
-  appBaseUrl: string
+  appBaseUrl: string,
 ): string {
-  const safeQueue = queuedApps.slice(0, profile.dailyAutoApplyLimit || 12).map((app) => ({
-    id: app.id,
-    title: app.jobTitle,
-    company: app.company,
-    atsType: app.atsType,
-    applyUrl: app.applyUrl,
-    cvVariantName: app.cvVariantName,
-    coverLetter: app.coverLetter ?? '',
-  }));
+  const safeQueue = queuedApps
+    .slice(0, profile.dailyAutoApplyLimit || 12)
+    .map((app) => ({
+      id: app.id,
+      title: app.jobTitle,
+      company: app.company,
+      atsType: app.atsType,
+      applyUrl: app.applyUrl,
+      cvVariantName: app.cvVariantName,
+      coverLetter: app.coverLetter ?? "",
+    }));
 
   const defaultCv = cvs[0];
 
@@ -38,25 +40,26 @@ import { chromium } from 'playwright';
 import readline from 'node:readline/promises';
 import path from 'node:path';
 
-const WEBHOOK_URL = ${JSON.stringify(`${appBaseUrl.replace(/\/$/, '')}/api/applications/webhook`)};
+const WEBHOOK_URL = ${JSON.stringify(`${appBaseUrl.replace(/\/$/, "")}/api/applications/webhook`)};
 const DAILY_LIMIT = ${profile.dailyAutoApplyLimit || 12};
 
 const CANDIDATE = ${JSON.stringify(
     {
       fullName: profile.fullName,
-      firstName: profile.fullName.split(' ')[0] || profile.fullName,
-      lastName: profile.fullName.split(' ').slice(1).join(' ') || profile.fullName,
+      firstName: profile.fullName.split(" ")[0] || profile.fullName,
+      lastName:
+        profile.fullName.split(" ").slice(1).join(" ") || profile.fullName,
       email: profile.email,
       location: profile.location,
       githubUrl: profile.githubUrl,
       portfolioUrl: profile.portfolioUrl,
       linkedinUrl: profile.linkedinUrl,
       workAuthorizationNote: profile.workAuthorizationNote,
-      resumePath: './resume.pdf', // Export your tailored PDF CV next to this script
-      fallbackSummary: defaultCv?.summary ?? '',
+      resumePath: "./resume.pdf", // Export your tailored PDF CV next to this script
+      fallbackSummary: defaultCv?.summary ?? "",
     },
     null,
-    2
+    2,
   )};
 
 const QUEUE = ${JSON.stringify(safeQueue, null, 2)};
@@ -162,22 +165,22 @@ run();
 export function generateGoogleAppsScript(
   appBaseUrl: string,
   secret: string,
-  recipientEmail: string
+  recipientEmail: string,
 ): string {
-  const endpoint = `${appBaseUrl.replace(/\/$/, '')}/api/emails/ingest`;
+  const endpoint = `${appBaseUrl.replace(/\/$/, "")}/api/emails/ingest`;
 
   return `/**
  * RemoteOps Zero-Cost Gmail Inbox Tracker & Real-Time Email Alerter
- * Runs inside script.google.com on Google's free tier (100 emails/day, free time trigger).
- * Also catches LinkedIn Job Alert emails automatically when forwarded/arriving in Gmail!
+ * Paste ONLY into https://script.google.com (New Project -> Code.gs) — NOT inside your laptop folder.
+ * Runs on Google's free cloud servers every 15 minutes even while your laptop is turned off.
  *
  * Setup:
- *  1. Go to https://script.google.com -> New Project -> Paste this code.
- *  2. Run setupTriggerOnce() to check your inbox every 15 minutes automatically.
+ *  1. Go to https://script.google.com -> New Project -> Paste this entire script.
+ *  2. Click Run -> select setupTriggerOnce() -> Authorize Gmail access.
  */
 
 const WEBHOOK_ENDPOINT = ${JSON.stringify(endpoint)};
-const WEBHOOK_SECRET = ${JSON.stringify(secret || 'remoteops-local-secret')};
+const WEBHOOK_SECRET = ${JSON.stringify(secret || "remoteops-local-secret")};
 const ALERT_RECIPIENT = ${JSON.stringify(recipientEmail)};
 
 const SEARCH_QUERY =
@@ -190,13 +193,31 @@ function setupTriggerOnce() {
     .create();
 }
 
+function classifyLocally(subject, body, sender) {
+  const text = (subject + ' ' + body + ' ' + sender).toLowerCase();
+  let status = 'Update';
+  if (/offer|compensation|welcome aboard/.test(text)) status = 'Offer';
+  else if (/interview|calendly|schedule a call|book a time|hiring manager/.test(text)) status = 'Interview';
+  else if (/assessment|coding challenge|hackerrank|codility|take-home|mercor/.test(text)) status = 'Assessment';
+  else if (/unfortunately|not moving forward|other candidates/.test(text)) status = 'Rejected';
+
+  return {
+    detectedStatus: status,
+    matchedCompany: sender.replace(/<.*>/, '').trim() || 'Recruiter',
+    matchedPlatform: /greenhouse|lever|ashby|mercor|alignerr/i.exec(text)?.[0] || 'Email',
+    actionRequired: status === 'Interview' || status === 'Assessment' ? 'Reply / Complete within 24h' : 'Review email',
+  };
+}
+
 function syncRecruiterUpdates() {
   let label = GmailApp.getUserLabelByName('RemoteOps-Processed');
   if (!label) {
     label = GmailApp.createLabel('RemoteOps-Processed');
   }
 
+  const isPublicWebhook = !/localhost|127\\.0\\.0\\.1/i.test(WEBHOOK_ENDPOINT);
   const threads = GmailApp.search(SEARCH_QUERY, 0, 15);
+
   for (const thread of threads) {
     const messages = thread.getMessages();
     const latest = messages[messages.length - 1];
@@ -204,62 +225,64 @@ function syncRecruiterUpdates() {
     const sender = latest.getFrom() || '';
     const body = (latest.getPlainBody() || '').slice(0, 2500);
 
-    try {
-      const response = UrlFetchApp.fetch(WEBHOOK_ENDPOINT, {
-        method: 'post',
-        contentType: 'application/json',
-        headers: { 'x-remoteops-secret': WEBHOOK_SECRET },
-        payload: JSON.stringify({ subject, sender, body }),
-        muteHttpExceptions: true,
-      });
+    let parsed = classifyLocally(subject, body, sender);
 
-      const parsed = JSON.parse(response.getContentText() || '{}');
-      const status = parsed.detectedStatus || 'Update';
-
-      if (status === 'Interview' || status === 'Assessment' || status === 'Offer') {
-        MailApp.sendEmail({
-          to: ALERT_RECIPIENT,
-          subject: '[RemoteOps Alert: ' + status + '] ' + subject,
-          body:
-            'Detected Status: ' + status + '\\n' +
-            'Company/Platform: ' + (parsed.matchedCompany || 'Unknown') + ' (' + (parsed.matchedPlatform || 'Email') + ')\\n' +
-            'Recommended Action: ' + (parsed.actionRequired || 'Check your inbox') + '\\n\\n' +
-            'Snippet:\\n' + body.slice(0, 600),
+    if (isPublicWebhook) {
+      try {
+        const response = UrlFetchApp.fetch(WEBHOOK_ENDPOINT, {
+          method: 'post',
+          contentType: 'application/json',
+          headers: { 'x-remoteops-secret': WEBHOOK_SECRET },
+          payload: JSON.stringify({ subject, sender, body }),
+          muteHttpExceptions: true,
         });
+        const remote = JSON.parse(response.getContentText() || '{}');
+        if (remote && remote.parsed) parsed = remote.parsed;
+      } catch (err) {
+        Logger.log('Webhook skipped, using local classification: ' + err);
       }
-
-      thread.addLabel(label);
-    } catch (err) {
-      Logger.log('Failed syncing thread: ' + err);
     }
+
+    const status = parsed.detectedStatus || 'Update';
+    if (status === 'Interview' || status === 'Assessment' || status === 'Offer') {
+      MailApp.sendEmail({
+        to: ALERT_RECIPIENT,
+        subject: '[RemoteOps Alert: ' + status + '] ' + subject,
+        body:
+          'Detected Status: ' + status + '\\n' +
+          'From: ' + parsed.matchedCompany + ' (' + parsed.matchedPlatform + ')\\n' +
+          'Action: ' + parsed.actionRequired + '\\n\\n' +
+          'Snippet:\\n' + body.slice(0, 600),
+      });
+    }
+
+    thread.addLabel(label);
   }
 }
 `;
 }
 
-export function generateJobWatcherNodeScript(linkedinRssFeedUrl = ''): string {
+export function generateJobWatcherNodeScript(linkedinRssFeedUrl = ""): string {
   return `/**
  * RemoteOps 24/7 Free Job Watcher (Telegram + WhatsApp CallMeBot + LinkedIn RSS)
- * Run via GitHub Actions cron (free!) or locally on your laptop.
- *
- * Env vars (set in GitHub Repo Secrets or local .env):
- *   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
- *   CALLMEBOT_PHONE, CALLMEBOT_API_KEY (optional WhatsApp)
- *   LINKEDIN_RSS_URL (optional public RSS.app feed URL from a LinkedIn search - zero ban risk)
+ * Run via GitHub Actions cron (.github/workflows/job-alerts.yml) or locally.
  */
 
-const LINKEDIN_RSS_URL = process.env.LINKEDIN_RSS_URL || ${JSON.stringify(linkedinRssFeedUrl)};
-const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
-const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || '';
-const CALLMEBOT_PHONE = process.env.CALLMEBOT_PHONE || '';
-const CALLMEBOT_API_KEY = process.env.CALLMEBOT_API_KEY || '';
+const LINKEDIN_RSS_URL = (process.env.LINKEDIN_RSS_URL || ${JSON.stringify(linkedinRssFeedUrl)}).trim();
+const TELEGRAM_BOT_TOKEN = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+const TELEGRAM_CHAT_ID = (process.env.TELEGRAM_CHAT_ID || '').trim();
+const CALLMEBOT_PHONE = (process.env.CALLMEBOT_PHONE || '').trim();
+const CALLMEBOT_API_KEY = (process.env.CALLMEBOT_API_KEY || '').trim();
 
-const TARGET_KEYWORDS = /(junior|entry|associate|full[\\s-]?stack|frontend|backend|react|node|typescript|postgres|sql)/i;
-const EXCLUDE_SENIOR = /(staff|principal|director|head of|8\\+ years|10\\+ years)/i;
+const TARGET_KEYWORDS = /(junior|entry|associate|full[\\s-]?stack|frontend|backend|react|node|typescript|php|laravel|mysql|postgres|sql|software engineer|developer)/i;
+const EXCLUDE_SENIOR = /\\b(senior|sr\\.|staff|principal|director|head of|vp|8\\+ years|10\\+ years)\\b/i;
 
 async function sendTelegram(text) {
-  if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) return;
-  await fetch(\`https://api.telegram.org/bot\${TELEGRAM_BOT_TOKEN}/sendMessage\`, {
+  if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) {
+    console.warn('Telegram skipped: TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID secret is missing.');
+    return false;
+  }
+  const res = await fetch(\`https://api.telegram.org/bot\${TELEGRAM_BOT_TOKEN}/sendMessage\`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -268,31 +291,36 @@ async function sendTelegram(text) {
       disable_web_page_preview: true,
     }),
   });
+  if (!res.ok) {
+    console.error('Telegram API error:', res.status, await res.text());
+    return false;
+  }
+  console.log('Telegram notification sent (200 OK).');
+  return true;
 }
 
 async function sendWhatsApp(text) {
-  if (!CALLMEBOT_PHONE || !CALLMEBOT_API_KEY) return;
+  if (!CALLMEBOT_PHONE || !CALLMEBOT_API_KEY) return false;
   const url = \`https://api.callmebot.com/whatsapp.php?phone=\${encodeURIComponent(CALLMEBOT_PHONE)}&text=\${encodeURIComponent(text)}&apikey=\${encodeURIComponent(CALLMEBOT_API_KEY)}\`;
-  await fetch(url);
+  const res = await fetch(url);
+  return res.ok;
 }
 
 async function main() {
   const matches = [];
 
-  // 1. Arbeitnow (Germany / Europe + Visa Sponsorship)
   try {
     const res = await fetch('https://www.arbeitnow.com/api/job-board-api');
     const json = await res.json();
-    for (const j of (json.data || []).slice(0, 30)) {
+    for (const j of (json.data || []).slice(0, 40)) {
       if (TARGET_KEYWORDS.test(j.title) && !EXCLUDE_SENIOR.test(j.title) && (j.remote || j.visa_sponsorship)) {
         matches.push(\`[Arbeitnow\${j.visa_sponsorship ? ' · VISA' : ''}] \${j.title} @ \${j.company_name}\\n\${j.url}\`);
       }
     }
   } catch {}
 
-  // 2. Remotive
   try {
-    const res = await fetch('https://remotive.com/api/remote-jobs?category=software-dev&limit=25');
+    const res = await fetch('https://remotive.com/api/remote-jobs?category=software-dev&limit=35');
     const json = await res.json();
     for (const j of json.jobs || []) {
       if (TARGET_KEYWORDS.test(j.title) && !EXCLUDE_SENIOR.test(j.title)) {
@@ -301,7 +329,17 @@ async function main() {
     }
   } catch {}
 
-  // 3. Optional Safe Public LinkedIn RSS Feed (generated via RSS.app on a public search URL)
+  try {
+    const res = await fetch('https://himalayas.app/jobs/api?limit=30');
+    const json = await res.json();
+    for (const j of json.jobs || []) {
+      const link = j.guid && String(j.guid).startsWith('http') ? j.guid : j.applicationLink;
+      if (link && TARGET_KEYWORDS.test(j.title) && !EXCLUDE_SENIOR.test(j.title)) {
+        matches.push(\`[Himalayas] \${j.title} @ \${j.companyName}\\n\${link}\`);
+      }
+    }
+  } catch {}
+
   if (LINKEDIN_RSS_URL) {
     try {
       const xml = await (await fetch(LINKEDIN_RSS_URL)).text();
@@ -309,21 +347,18 @@ async function main() {
       for (const item of items.slice(0, 10)) {
         const title = (item.match(/<title[^>]*>([\\s\\S]*?)<\\/title>/i)?.[1] || '').replace(/<!\\[CDATA\\[|\\]\\]>/g, '').trim();
         const link = (item.match(/<link[^>]*>([\\s\\S]*?)<\\/link>/i)?.[1] || '').replace(/<!\\[CDATA\\[|\\]\\]>/g, '').trim();
-        if (title && link && TARGET_KEYWORDS.test(title)) {
+        if (title && link && TARGET_KEYWORDS.test(title) && !EXCLUDE_SENIOR.test(title)) {
           matches.push(\`[LinkedIn Alert] \${title}\\n\${link}\`);
         }
       }
     } catch {}
   }
 
-  if (matches.length === 0) {
-    console.log('No new junior/mid matches in this window.');
-    return;
-  }
+  console.log('Total matched live roles:', matches.length);
+  if (matches.length === 0) return;
 
-  const digest = \`RemoteOps Job Alert (\${matches.length} top matches):\\n\\n\${matches.slice(0, 6).join('\\n\\n')}\`;
+  const digest = \`RemoteOps Job Alert (\${matches.length} live matches):\\n\\n\${matches.slice(0, 5).join('\\n\\n')}\`;
   await Promise.allSettled([sendTelegram(digest), sendWhatsApp(digest.slice(0, 900))]);
-  console.log('Dispatched alert for', matches.length, 'matches.');
 }
 
 main();

@@ -1,18 +1,27 @@
-import { useMemo, useState } from 'react';
-import { Bell, Check, Copy, Download, GitBranch, Laptop, Mail, Save } from 'lucide-react';
+import { useMemo, useState } from "react";
+import {
+  Bell,
+  Check,
+  Copy,
+  Download,
+  GitBranch,
+  Laptop,
+  Mail,
+  Save,
+} from "lucide-react";
 import {
   generateGitHubActionsJobWatcherYaml,
   generateGoogleAppsScript,
   generateJobWatcherNodeScript,
   generatePlaywrightAgentScript,
-} from '../lib/scriptGenerators';
+} from "../lib/scriptGenerators";
 import {
   CandidateProfile,
   CVVariant,
   NotificationEvent,
   NotificationSettings,
   TrackedApplication,
-} from '../types';
+} from "../types";
 
 interface AutomationHubViewProps {
   profile: CandidateProfile;
@@ -20,11 +29,18 @@ interface AutomationHubViewProps {
   applications: TrackedApplication[];
   notificationSettings: NotificationSettings;
   notifications: NotificationEvent[];
-  onSaveSettings: (profile: CandidateProfile, settings: NotificationSettings) => void;
+  onSaveSettings: (
+    profile: CandidateProfile,
+    settings: NotificationSettings,
+  ) => void;
   onNotificationsUpdated: (notifications: NotificationEvent[]) => void;
 }
 
-type ScriptTab = 'playwright' | 'apps-script' | 'job-watcher' | 'github-actions';
+type ScriptTab =
+  | "playwright"
+  | "apps-script"
+  | "job-watcher"
+  | "github-actions";
 
 export function AutomationHubView({
   profile,
@@ -36,62 +52,80 @@ export function AutomationHubView({
   onNotificationsUpdated,
 }: AutomationHubViewProps) {
   const [formProfile, setFormProfile] = useState<CandidateProfile>(profile);
-  const [formSettings, setFormSettings] = useState<NotificationSettings>(notificationSettings);
-  const [activeScriptTab, setActiveScriptTab] = useState<ScriptTab>('playwright');
+  const [formSettings, setFormSettings] =
+    useState<NotificationSettings>(notificationSettings);
+  const [activeScriptTab, setActiveScriptTab] =
+    useState<ScriptTab>("playwright");
   const [copied, setCopied] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [testStatus, setTestStatus] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
-  const queuedApps = useMemo(() => applications.filter((a) => a.status === 'Queued'), [applications]);
+  const origin =
+    typeof window !== "undefined"
+      ? window.location.origin
+      : "http://localhost:3000";
+  const queuedApps = useMemo(
+    () => applications.filter((a) => a.status === "Queued"),
+    [applications],
+  );
 
   const playwrightScript = useMemo(
     () => generatePlaywrightAgentScript(formProfile, cvs, queuedApps, origin),
-    [formProfile, cvs, queuedApps, origin]
+    [formProfile, cvs, queuedApps, origin],
   );
 
   const appsScriptCode = useMemo(
-    () => generateGoogleAppsScript(origin, formSettings.appsScriptSecret, formSettings.recipientEmail),
-    [origin, formSettings.appsScriptSecret, formSettings.recipientEmail]
+    () =>
+      generateGoogleAppsScript(
+        origin,
+        formSettings.appsScriptSecret,
+        formSettings.recipientEmail,
+      ),
+    [origin, formSettings.appsScriptSecret, formSettings.recipientEmail],
   );
 
   const jobWatcherCode = useMemo(
     () => generateJobWatcherNodeScript(formSettings.linkedinRssFeedUrl),
-    [formSettings.linkedinRssFeedUrl]
+    [formSettings.linkedinRssFeedUrl],
   );
 
-  const githubActionsYaml = useMemo(() => generateGitHubActionsJobWatcherYaml(), []);
+  const githubActionsYaml = useMemo(
+    () => generateGitHubActionsJobWatcherYaml(),
+    [],
+  );
 
   const currentCode =
-    activeScriptTab === 'playwright'
+    activeScriptTab === "playwright"
       ? playwrightScript
-      : activeScriptTab === 'apps-script'
+      : activeScriptTab === "apps-script"
         ? appsScriptCode
-        : activeScriptTab === 'job-watcher'
+        : activeScriptTab === "job-watcher"
           ? jobWatcherCode
           : githubActionsYaml;
 
   const currentFilename =
-    activeScriptTab === 'playwright'
-      ? 'auto-apply-agent.mjs'
-      : activeScriptTab === 'apps-script'
-        ? 'gmail-tracker-alerts.gs'
-        : activeScriptTab === 'job-watcher'
-          ? 'job-watcher.mjs'
-          : 'job-alerts.yml';
+    activeScriptTab === "playwright"
+      ? "auto-apply-agent.mjs"
+      : activeScriptTab === "apps-script"
+        ? "gmail-tracker-alerts.gs"
+        : activeScriptTab === "job-watcher"
+          ? "job-watcher.mjs"
+          : "job-alerts.yml";
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     onSaveSettings(formProfile, formSettings);
-    setSaveMessage('Profile, safety limit, LinkedIn RSS URL, and alert settings saved.');
+    setSaveMessage(
+      "Profile, safety limit, LinkedIn RSS URL, and alert settings saved.",
+    );
     setTimeout(() => setSaveMessage(null), 2500);
   };
 
   const handleDownloadScript = () => {
-    const blob = new Blob([currentCode], { type: 'text/plain;charset=utf-8' });
+    const blob = new Blob([currentCode], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
+    const a = document.createElement("a");
     a.href = url;
     a.download = currentFilename;
     a.click();
@@ -108,22 +142,22 @@ export function AutomationHubView({
     setTesting(true);
     setTestStatus(null);
     try {
-      const res = await fetch('/api/notifications/test', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const res = await fetch("/api/notifications/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          subject: 'RemoteOps Real-Time Alert Test',
+          subject: "RemoteOps Real-Time Alert Test",
           message: `Test notification for ${formSettings.recipientEmail} (Email / Telegram / CallMeBot WhatsApp)`,
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Test dispatch failed');
-      setTestStatus(data.dispatch?.message || 'Alert logged.');
+      if (!res.ok) throw new Error(data.error || "Test dispatch failed");
+      setTestStatus(data.dispatch?.message || "Alert logged.");
       if (Array.isArray(data.notifications)) {
         onNotificationsUpdated(data.notifications);
       }
     } catch (err: any) {
-      setTestStatus(err.message || 'Unable to test notification.');
+      setTestStatus(err.message || "Unable to test notification.");
     } finally {
       setTesting(false);
     }
@@ -133,18 +167,25 @@ export function AutomationHubView({
     <div className="space-y-6">
       <div className="border-b border-slate-200 pb-5">
         <p className="text-xs font-medium text-slate-500">
-          Local Playwright HITL Agent · 24/7 GitHub Actions Job Watcher · Telegram / WhatsApp / Gmail Alerts
+          Local Playwright HITL Agent · 24/7 GitHub Actions Job Watcher ·
+          Telegram / WhatsApp / Gmail Alerts
         </p>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
           Laptop Control, Instant Alerts &amp; GitHub Setup
         </h1>
         <p className="mt-1.5 max-w-3xl text-sm text-slate-600">
-          Drive application forms from your own laptop with Playwright, track Gmail responses via free Google Apps Script, and run a 24/7 zero-ban job alert daemon on GitHub Actions pushing straight to Telegram, WhatsApp, and Email.
+          Drive application forms from your own laptop with Playwright, track
+          Gmail responses via free Google Apps Script, and run a 24/7 zero-ban
+          job alert daemon on GitHub Actions pushing straight to Telegram,
+          WhatsApp, and Email.
         </p>
       </div>
 
       {/* Candidate Profile & Multi-Channel Alert Routing */}
-      <form onSubmit={handleSave} className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+      <form
+        onSubmit={handleSave}
+        className="grid grid-cols-1 gap-6 xl:grid-cols-12"
+      >
         <div className="min-w-0 space-y-4 rounded-xl border border-slate-200 bg-white p-6 xl:col-span-6">
           <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
             <Laptop className="h-4 w-4 text-blue-600" aria-hidden="true" />
@@ -153,43 +194,61 @@ export function AutomationHubView({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="prof-name" className="block text-xs font-medium text-slate-700">
+              <label
+                htmlFor="prof-name"
+                className="block text-xs font-medium text-slate-700"
+              >
                 Full Name
               </label>
               <input
                 id="prof-name"
                 type="text"
                 value={formProfile.fullName}
-                onChange={(e) => setFormProfile({ ...formProfile, fullName: e.target.value })}
+                onChange={(e) =>
+                  setFormProfile({ ...formProfile, fullName: e.target.value })
+                }
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-blue-600 focus:outline-none"
               />
             </div>
             <div>
-              <label htmlFor="prof-email" className="block text-xs font-medium text-slate-700">
+              <label
+                htmlFor="prof-email"
+                className="block text-xs font-medium text-slate-700"
+              >
                 Application Email
               </label>
               <input
                 id="prof-email"
                 type="email"
                 value={formProfile.email}
-                onChange={(e) => setFormProfile({ ...formProfile, email: e.target.value })}
+                onChange={(e) =>
+                  setFormProfile({ ...formProfile, email: e.target.value })
+                }
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-blue-600 focus:outline-none"
               />
             </div>
             <div>
-              <label htmlFor="prof-loc" className="block text-xs font-medium text-slate-700">
+              <label
+                htmlFor="prof-loc"
+                className="block text-xs font-medium text-slate-700"
+              >
                 Location / Timezone
               </label>
               <input
                 id="prof-loc"
                 type="text"
                 value={formProfile.location}
-                onChange={(e) => setFormProfile({ ...formProfile, location: e.target.value })}
+                onChange={(e) =>
+                  setFormProfile({ ...formProfile, location: e.target.value })
+                }
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-blue-600 focus:outline-none"
               />
             </div>
             <div>
-              <label htmlFor="prof-cap" className="block text-xs font-medium text-slate-700">
+              <label
+                htmlFor="prof-cap"
+                className="block text-xs font-medium text-slate-700"
+              >
                 Daily Auto-Apply Cap (Recommended 10–25)
               </label>
               <input
@@ -201,40 +260,59 @@ export function AutomationHubView({
                 onChange={(e) =>
                   setFormProfile({
                     ...formProfile,
-                    dailyAutoApplyLimit: Math.max(1, Math.min(40, Number(e.target.value) || 15)),
+                    dailyAutoApplyLimit: Math.max(
+                      1,
+                      Math.min(40, Number(e.target.value) || 15),
+                    ),
                   })
                 }
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-sm tabular-nums focus:border-blue-600 focus:outline-none"
               />
             </div>
             <div>
-              <label htmlFor="prof-github" className="block text-xs font-medium text-slate-700">
+              <label
+                htmlFor="prof-github"
+                className="block text-xs font-medium text-slate-700"
+              >
                 GitHub URL
               </label>
               <input
                 id="prof-github"
                 type="url"
                 value={formProfile.githubUrl}
-                onChange={(e) => setFormProfile({ ...formProfile, githubUrl: e.target.value })}
+                onChange={(e) =>
+                  setFormProfile({ ...formProfile, githubUrl: e.target.value })
+                }
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-blue-600 focus:outline-none"
               />
             </div>
             <div>
-              <label htmlFor="prof-linkedin" className="block text-xs font-medium text-slate-700">
+              <label
+                htmlFor="prof-linkedin"
+                className="block text-xs font-medium text-slate-700"
+              >
                 LinkedIn URL
               </label>
               <input
                 id="prof-linkedin"
                 type="url"
                 value={formProfile.linkedinUrl}
-                onChange={(e) => setFormProfile({ ...formProfile, linkedinUrl: e.target.value })}
+                onChange={(e) =>
+                  setFormProfile({
+                    ...formProfile,
+                    linkedinUrl: e.target.value,
+                  })
+                }
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-blue-600 focus:outline-none"
               />
             </div>
           </div>
 
           <div>
-            <label htmlFor="prof-auth" className="block text-xs font-medium text-slate-700">
+            <label
+              htmlFor="prof-auth"
+              className="block text-xs font-medium text-slate-700"
+            >
               Work Authorization / Visa Relocation Note
             </label>
             <textarea
@@ -242,7 +320,10 @@ export function AutomationHubView({
               rows={2}
               value={formProfile.workAuthorizationNote}
               onChange={(e) =>
-                setFormProfile({ ...formProfile, workAuthorizationNote: e.target.value })
+                setFormProfile({
+                  ...formProfile,
+                  workAuthorizationNote: e.target.value,
+                })
               }
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-blue-600 focus:outline-none"
             />
@@ -257,7 +338,10 @@ export function AutomationHubView({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="alert-email" className="block text-xs font-medium text-slate-700">
+              <label
+                htmlFor="alert-email"
+                className="block text-xs font-medium text-slate-700"
+              >
                 Alert Recipient Email
               </label>
               <input
@@ -265,13 +349,19 @@ export function AutomationHubView({
                 type="email"
                 value={formSettings.recipientEmail}
                 onChange={(e) =>
-                  setFormSettings({ ...formSettings, recipientEmail: e.target.value })
+                  setFormSettings({
+                    ...formSettings,
+                    recipientEmail: e.target.value,
+                  })
                 }
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-blue-600 focus:outline-none"
               />
             </div>
             <div>
-              <label htmlFor="alert-webhook" className="block text-xs font-medium text-slate-700">
+              <label
+                htmlFor="alert-webhook"
+                className="block text-xs font-medium text-slate-700"
+              >
                 Optional Free Webhook URL (n8n / Apps Script)
               </label>
               <input
@@ -279,7 +369,10 @@ export function AutomationHubView({
                 type="url"
                 value={formSettings.resendOrWebhookUrl}
                 onChange={(e) =>
-                  setFormSettings({ ...formSettings, resendOrWebhookUrl: e.target.value })
+                  setFormSettings({
+                    ...formSettings,
+                    resendOrWebhookUrl: e.target.value,
+                  })
                 }
                 placeholder="https://script.google.com/macros/s/..."
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-blue-600 focus:outline-none"
@@ -288,15 +381,22 @@ export function AutomationHubView({
           </div>
 
           <div>
-            <label htmlFor="linkedin-rss-url" className="block text-xs font-medium text-slate-700">
-              LinkedIn Public Search RSS Feed URL (Zero-Ban via RSS.app — No Password Needed)
+            <label
+              htmlFor="linkedin-rss-url"
+              className="block text-xs font-medium text-slate-700"
+            >
+              LinkedIn Public Search RSS Feed URL (Zero-Ban via RSS.app — No
+              Password Needed)
             </label>
             <input
               id="linkedin-rss-url"
               type="url"
-              value={formSettings.linkedinRssFeedUrl || ''}
+              value={formSettings.linkedinRssFeedUrl || ""}
               onChange={(e) =>
-                setFormSettings({ ...formSettings, linkedinRssFeedUrl: e.target.value })
+                setFormSettings({
+                  ...formSettings,
+                  linkedinRssFeedUrl: e.target.value,
+                })
               }
               placeholder="https://rss.app/feeds/your-public-linkedin-job-search.xml"
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-blue-600 focus:outline-none"
@@ -309,7 +409,10 @@ export function AutomationHubView({
                 type="checkbox"
                 checked={formSettings.notifyOnNewHighMatchJob}
                 onChange={(e) =>
-                  setFormSettings({ ...formSettings, notifyOnNewHighMatchJob: e.target.checked })
+                  setFormSettings({
+                    ...formSettings,
+                    notifyOnNewHighMatchJob: e.target.checked,
+                  })
                 }
               />
               New Junior / Visa Jobs
@@ -319,7 +422,10 @@ export function AutomationHubView({
                 type="checkbox"
                 checked={formSettings.notifyOnInterview}
                 onChange={(e) =>
-                  setFormSettings({ ...formSettings, notifyOnInterview: e.target.checked })
+                  setFormSettings({
+                    ...formSettings,
+                    notifyOnInterview: e.target.checked,
+                  })
                 }
               />
               Interview Invites
@@ -329,7 +435,10 @@ export function AutomationHubView({
                 type="checkbox"
                 checked={formSettings.notifyOnAssessment}
                 onChange={(e) =>
-                  setFormSettings({ ...formSettings, notifyOnAssessment: e.target.checked })
+                  setFormSettings({
+                    ...formSettings,
+                    notifyOnAssessment: e.target.checked,
+                  })
                 }
               />
               Mercor / Coding Assessments
@@ -339,7 +448,10 @@ export function AutomationHubView({
                 type="checkbox"
                 checked={formSettings.notifyOnApplied}
                 onChange={(e) =>
-                  setFormSettings({ ...formSettings, notifyOnApplied: e.target.checked })
+                  setFormSettings({
+                    ...formSettings,
+                    notifyOnApplied: e.target.checked,
+                  })
                 }
               />
               Application Confirmations
@@ -349,7 +461,10 @@ export function AutomationHubView({
                 type="checkbox"
                 checked={formSettings.notifyOnRejection}
                 onChange={(e) =>
-                  setFormSettings({ ...formSettings, notifyOnRejection: e.target.checked })
+                  setFormSettings({
+                    ...formSettings,
+                    notifyOnRejection: e.target.checked,
+                  })
                 }
               />
               Rejection Updates
@@ -357,12 +472,15 @@ export function AutomationHubView({
           </div>
 
           <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-            Configure <code className="font-mono text-slate-800">TELEGRAM_BOT_TOKEN</code>,{' '}
-            <code className="font-mono text-slate-800">TELEGRAM_CHAT_ID</code>, optional{' '}
-            <code className="font-mono text-slate-800">CALLMEBOT_PHONE</code> /{' '}
-            <code className="font-mono text-slate-800">CALLMEBOT_API_KEY</code>, and{' '}
-            <code className="font-mono text-slate-800">SMTP_PASS</code> in your local{' '}
-            <code className="font-mono text-slate-800">.env</code> or GitHub Secrets (never commit secrets).
+            Configure{" "}
+            <code className="font-mono text-slate-800">TELEGRAM_BOT_TOKEN</code>
+            , <code className="font-mono text-slate-800">TELEGRAM_CHAT_ID</code>
+            , optional{" "}
+            <code className="font-mono text-slate-800">CALLMEBOT_PHONE</code> /{" "}
+            <code className="font-mono text-slate-800">CALLMEBOT_API_KEY</code>,
+            and <code className="font-mono text-slate-800">SMTP_PASS</code> in
+            your local <code className="font-mono text-slate-800">.env</code> or
+            GitHub Secrets (never commit secrets).
           </p>
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
@@ -373,7 +491,7 @@ export function AutomationHubView({
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50"
             >
               <Bell className="h-3.5 w-3.5" aria-hidden="true" />
-              {testing ? 'Sending Test...' : 'Send Test Alert'}
+              {testing ? "Sending Test..." : "Send Test Alert"}
             </button>
 
             <button
@@ -385,7 +503,11 @@ export function AutomationHubView({
             </button>
           </div>
 
-          {saveMessage && <p className="text-xs font-medium text-emerald-700">{saveMessage}</p>}
+          {saveMessage && (
+            <p className="text-xs font-medium text-emerald-700">
+              {saveMessage}
+            </p>
+          )}
           {testStatus && <p className="text-xs text-slate-700">{testStatus}</p>}
         </div>
       </form>
@@ -396,44 +518,44 @@ export function AutomationHubView({
           <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1 self-start">
             <button
               type="button"
-              onClick={() => setActiveScriptTab('playwright')}
+              onClick={() => setActiveScriptTab("playwright")}
               className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                activeScriptTab === 'playwright'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                activeScriptTab === "playwright"
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900"
               }`}
             >
               Laptop Agent ({queuedApps.length})
             </button>
             <button
               type="button"
-              onClick={() => setActiveScriptTab('apps-script')}
+              onClick={() => setActiveScriptTab("apps-script")}
               className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                activeScriptTab === 'apps-script'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                activeScriptTab === "apps-script"
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900"
               }`}
             >
               Gmail 24/7 Tracker
             </button>
             <button
               type="button"
-              onClick={() => setActiveScriptTab('job-watcher')}
+              onClick={() => setActiveScriptTab("job-watcher")}
               className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                activeScriptTab === 'job-watcher'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                activeScriptTab === "job-watcher"
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900"
               }`}
             >
               24/7 Cloud Watcher
             </button>
             <button
               type="button"
-              onClick={() => setActiveScriptTab('github-actions')}
+              onClick={() => setActiveScriptTab("github-actions")}
               className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                activeScriptTab === 'github-actions'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                activeScriptTab === "github-actions"
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900"
               }`}
             >
               GitHub Actions Cron
@@ -446,8 +568,12 @@ export function AutomationHubView({
               onClick={handleCopyScript}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap"
             >
-              {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              {copied ? 'Copied' : 'Copy Code'}
+              {copied ? (
+                <Check className="h-3.5 w-3.5" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              {copied ? "Copied" : "Copy Code"}
             </button>
             <button
               type="button"
@@ -460,24 +586,52 @@ export function AutomationHubView({
           </div>
         </div>
 
-        {activeScriptTab === 'playwright' && (
+        {activeScriptTab === "playwright" && (
           <p className="text-xs text-slate-600 break-words">
-            Run on your laptop: <code className="font-mono text-slate-800 break-all">npm install playwright &amp;&amp; npx playwright install chromium &amp;&amp; node auto-apply-agent.mjs</code>. Uses a persistent browser folder so Cloudflare challenges stay minimal and pauses before Submit so you stay in control.
+            Put a copy of your PDF CV named{" "}
+            <code className="font-mono text-slate-800">resume.pdf</code> inside
+            your <code className="font-mono text-slate-800">remoteops</code>{" "}
+            folder alongside{" "}
+            <code className="font-mono text-slate-800">
+              auto-apply-agent.mjs
+            </code>
+            , then run:{" "}
+            <code className="font-mono text-slate-800 break-all">
+              npm install --no-save playwright &amp;&amp; npx playwright install
+              chromium &amp;&amp; node auto-apply-agent.mjs
+            </code>
+            . Pauses before Submit so you stay in control.
           </p>
         )}
-        {activeScriptTab === 'apps-script' && (
+        {activeScriptTab === "apps-script" && (
           <p className="text-xs text-slate-600">
-            Paste into <strong className="text-slate-800">script.google.com</strong> (100% free) and run <code className="font-mono text-slate-800">setupTriggerOnce()</code>. Scans Gmail every 15 minutes for Greenhouse, Lever, Ashby, Mercor, Alignerr, and recruiter replies.
+            Paste ONLY into{" "}
+            <strong className="text-slate-800">script.google.com</strong> (NOT
+            inside your laptop folder) and run{" "}
+            <code className="font-mono text-slate-800">setupTriggerOnce()</code>
+            . Runs free 24/7 on Google Cloud every 15 minutes and emails you
+            when Greenhouse, Lever, Ashby, Mercor, or recruiters reply.
           </p>
         )}
-        {activeScriptTab === 'job-watcher' && (
+        {activeScriptTab === "job-watcher" && (
           <p className="text-xs text-slate-600">
-            Save as <code className="font-mono text-slate-800">scripts/job-watcher.mjs</code> in your GitHub repository. Polls Arbeitnow (Germany/EU Visa), Remotive, and your safe public LinkedIn RSS feed, then pushes matches to Telegram &amp; WhatsApp.
+            Save as{" "}
+            <code className="font-mono text-slate-800">
+              scripts/job-watcher.mjs
+            </code>{" "}
+            in your GitHub repository. Polls Arbeitnow (Germany/EU Visa),
+            Remotive, and your safe public LinkedIn RSS feed, then pushes
+            matches to Telegram &amp; WhatsApp.
           </p>
         )}
-        {activeScriptTab === 'github-actions' && (
+        {activeScriptTab === "github-actions" && (
           <p className="text-xs text-slate-600">
-            Save as <code className="font-mono text-slate-800">.github/workflows/job-alerts.yml</code>. GitHub runs this for free every 30 minutes even while your laptop is shut down during NYSC event days.
+            Save as{" "}
+            <code className="font-mono text-slate-800">
+              .github/workflows/job-alerts.yml
+            </code>
+            . GitHub runs this for free every 30 minutes even while your laptop
+            is shut down during NYSC event days.
           </p>
         )}
 
@@ -497,39 +651,106 @@ export function AutomationHubView({
 
         <ol className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 text-xs text-slate-700">
           <li className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-1.5">
-            <p className="font-semibold text-slate-900">1. Download ZIP &rarr; New Folder &rarr; VS Code</p>
+            <p className="font-semibold text-slate-900">
+              1. Download ZIP &rarr; New Folder &rarr; VS Code
+            </p>
             <p>
-              Download the project ZIP from AI Studio (or clone it), unzip into a <strong className="text-slate-900">new folder</strong> like <code className="font-mono text-slate-800">remoteops</code>, open that folder in <strong className="text-slate-900">VS Code</strong>, and run <code className="font-mono text-slate-800">npm install</code>.
+              Download the project ZIP from AI Studio (or clone it), unzip into
+              a <strong className="text-slate-900">new folder</strong> like{" "}
+              <code className="font-mono text-slate-800">remoteops</code>, open
+              that folder in <strong className="text-slate-900">VS Code</strong>
+              , and run{" "}
+              <code className="font-mono text-slate-800">npm install</code>.
             </p>
           </li>
           <li className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-1.5">
-            <p className="font-semibold text-slate-900">2. Create a New Repo &amp; Push to GitHub</p>
+            <p className="font-semibold text-slate-900">
+              2. Create a New Repo &amp; Push to GitHub
+            </p>
             <p>
-              Create a new empty repository on <strong className="text-slate-900">github.com/new</strong>, copy <code className="font-mono text-slate-800">.env.example</code> to <code className="font-mono text-slate-800">.env</code> (never commit <code className="font-mono text-slate-800">.env</code>), then run <code className="font-mono text-slate-800 break-all">git init &amp;&amp; git add . &amp;&amp; git commit -m &quot;Initial RemoteOps&quot; &amp;&amp; git remote add origin &lt;YOUR_REPO_URL&gt; &amp;&amp; git push -u origin main</code>.
+              Create a new empty repository on{" "}
+              <strong className="text-slate-900">github.com/new</strong>, copy{" "}
+              <code className="font-mono text-slate-800">.env.example</code> to{" "}
+              <code className="font-mono text-slate-800">.env</code> (never
+              commit <code className="font-mono text-slate-800">.env</code>),
+              then run{" "}
+              <code className="font-mono text-slate-800 break-all">
+                git init &amp;&amp; git add . &amp;&amp; git commit -m
+                &quot;Initial RemoteOps&quot; &amp;&amp; git remote add origin
+                &lt;YOUR_REPO_URL&gt; &amp;&amp; git push -u origin main
+              </code>
+              .
             </p>
           </li>
           <li className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-1.5">
-            <p className="font-semibold text-slate-900">3. Free Gemini + Telegram Keys (Keep Private!)</p>
+            <p className="font-semibold text-slate-900">
+              3. Free Gemini + Telegram Keys (Keep Private!)
+            </p>
             <p>
-              Get <code className="font-mono text-slate-800">GEMINI_API_KEY</code> free at <strong className="text-slate-900">aistudio.google.com/apikey</strong>. On Telegram, message <strong className="text-slate-900">@BotFather</strong> (<code className="font-mono text-slate-800">/newbot</code>) for <code className="font-mono text-slate-800">TELEGRAM_BOT_TOKEN</code>, send 1 message to your bot, then message <strong className="text-slate-900">@userinfobot</strong> for <code className="font-mono text-slate-800">TELEGRAM_CHAT_ID</code>.
+              Get{" "}
+              <code className="font-mono text-slate-800">GEMINI_API_KEY</code>{" "}
+              free at{" "}
+              <strong className="text-slate-900">
+                aistudio.google.com/apikey
+              </strong>
+              . On Telegram, message{" "}
+              <strong className="text-slate-900">@BotFather</strong> (
+              <code className="font-mono text-slate-800">/newbot</code>) for{" "}
+              <code className="font-mono text-slate-800">
+                TELEGRAM_BOT_TOKEN
+              </code>
+              , send 1 message to your bot, then message{" "}
+              <strong className="text-slate-900">@userinfobot</strong> for{" "}
+              <code className="font-mono text-slate-800">TELEGRAM_CHAT_ID</code>
+              .
             </p>
           </li>
           <li className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-1.5">
-            <p className="font-semibold text-slate-900">4. CallMeBot WhatsApp + Gmail SMTP Pass</p>
+            <p className="font-semibold text-slate-900">
+              4. CallMeBot WhatsApp + Gmail SMTP Pass
+            </p>
             <p>
-              For WhatsApp, send <code className="font-mono text-slate-800">I allow callmebot to send me messages</code> to CallMeBot&apos;s WhatsApp bot to get your API key (<code className="font-mono text-slate-800">CALLMEBOT_PHONE</code> = e.g. <code className="font-mono text-slate-800">2348141379869</code>). For <code className="font-mono text-slate-800">SMTP_PASS</code>, enable Google 2-Step Verification and create a 16-char <strong className="text-slate-900">App Password</strong>.
+              For WhatsApp, send{" "}
+              <code className="font-mono text-slate-800">
+                I allow callmebot to send me messages
+              </code>{" "}
+              to CallMeBot&apos;s WhatsApp bot to get your API key (
+              <code className="font-mono text-slate-800">CALLMEBOT_PHONE</code>{" "}
+              = e.g.{" "}
+              <code className="font-mono text-slate-800">2348141379869</code>).
+              For <code className="font-mono text-slate-800">SMTP_PASS</code>,
+              enable Google 2-Step Verification and create a 16-char{" "}
+              <strong className="text-slate-900">App Password</strong>.
             </p>
           </li>
           <li className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-1.5">
-            <p className="font-semibold text-slate-900">5. Add Secrets to .env &amp; GitHub Actions</p>
+            <p className="font-semibold text-slate-900">
+              5. Add Secrets to .env &amp; GitHub Actions
+            </p>
             <p>
-              Never send secrets in chat. Paste your keys only into your local <code className="font-mono text-slate-800">.env</code> file and GitHub <strong className="text-slate-900">Settings &rarr; Secrets and variables &rarr; Actions</strong> so the 30-min watcher emails/messages you 24/7.
+              Never send secrets in chat. Paste your keys only into your local{" "}
+              <code className="font-mono text-slate-800">.env</code> file and
+              GitHub{" "}
+              <strong className="text-slate-900">
+                Settings &rarr; Secrets and variables &rarr; Actions
+              </strong>{" "}
+              so the 30-min watcher emails/messages you 24/7.
             </p>
           </li>
           <li className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-1.5">
-            <p className="font-semibold text-slate-900">6. Safe LinkedIn RSS + Playwright Laptop Agent</p>
+            <p className="font-semibold text-slate-900">
+              6. Safe LinkedIn RSS + Playwright Laptop Agent
+            </p>
             <p>
-              Paste a logged-out LinkedIn job search URL into <strong className="text-slate-900">rss.app</strong> and save the feed URL above. Start the app with <code className="font-mono text-slate-800">npm run dev</code> and run <code className="font-mono text-slate-800">node auto-apply-agent.mjs</code> with <code className="font-mono text-slate-800">resume.pdf</code>.
+              Paste a logged-out LinkedIn job search URL into{" "}
+              <strong className="text-slate-900">rss.app</strong> and save the
+              feed URL above. Start the app with{" "}
+              <code className="font-mono text-slate-800">npm run dev</code> and
+              run{" "}
+              <code className="font-mono text-slate-800">
+                node auto-apply-agent.mjs
+              </code>{" "}
+              with <code className="font-mono text-slate-800">resume.pdf</code>.
             </p>
           </li>
         </ol>
@@ -537,7 +758,9 @@ export function AutomationHubView({
 
       {/* Live Notification Audit Log */}
       <section className="rounded-xl border border-slate-200 bg-white p-6">
-        <h2 className="text-base font-semibold text-slate-900">Notification Dispatch Log</h2>
+        <h2 className="text-base font-semibold text-slate-900">
+          Notification Dispatch Log
+        </h2>
         <div className="mt-4 divide-y divide-slate-100">
           {notifications.map((n) => (
             <div
@@ -549,7 +772,7 @@ export function AutomationHubView({
                 <p className="text-xs text-slate-600">{n.detail}</p>
               </div>
               <div className="text-xs text-slate-500 sm:text-right shrink-0">
-                <span>{n.channel}</span> ·{' '}
+                <span>{n.channel}</span> ·{" "}
                 <span className="font-mono tabular-nums">{n.timestamp}</span>
               </div>
             </div>
